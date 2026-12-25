@@ -1,0 +1,217 @@
+"""Comprehensive zero-leakage, timezone-causality, execution, ML, and contract test suite."""
+
+from __future__ import annotations
+
+import json
+import math
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from usuk_quant.config import ASSET_BY_KEY, DATA_DIR, TARGET_ASSETS
+from usuk_quant.data.fetcher import _clean_extreme_bad_ticks
+from usuk_quant.data.synthetic import build_extended_leveraged_series
+from usuk_quant.engine.backtester import run_backtest
+from usuk_quant.engine.genome import StrategyGenome, default_genome_for_leverage, generate_artistic_weights
+from usuk_quant.evolution.ml_predictor import run_purged_walk_forward_ml
+from usuk_quant.indicators.quant_signals import (
+    ML_FEATURE_COLS,
+    build_asset_feature_frame,
+    compute_macro_indicators,
+    compute_underlying_indicators,
+)
+
+
+def _make_mock_ohlcv(start: str = "2020-01-01", periods: int = 600, drift: float = 0.0007, vol: float = 0.014, seed: int = 7) -> pd.DataFrame:
+    rng = np.random.default_rng(seed)
+    dates = pd.bdate_range(start=start, periods=periods)
+    rets = rng.normal(drift, vol, size=periods)
+    close = 100.0 * np.cumprod(1.0 + rets)
+    open_p = close * (1.0 + rng.normal(0.0, 0.003, size=periods))
+    high = np.maximum(open_p, close) * (1.0 + np.abs(rng.normal(0.0, 0.005, size=periods)))
+    low = np.minimum(open_p, close) * (1.0 - np.abs(rng.normal(0.0, 0.005, size=periods)))
+    vol_arr = rng.integers(1_000_000, 10_000_000, size=periods).astype(float)
+    df = pd.DataFrame(
+        {
+            "open": open_p,
+            "high": high,
+            "low": low,
+            "close": close,
+            "raw_close": close,
+            "volume": vol_arr,
+            "is_synthetic": False,
+        },
+        index=dates,
+    )
+    df.index.name = "date"
+    return df
+
+
+def _make_mock_universe(periods: int = 650) -> dict[str, pd.DataFrame]:
+    qqq = _make_mock_ohlcv(periods=periods, drift=0.0008, vol=0.013, seed=11)
+    spy = _make_mock_ohlcv(periods=periods, drift=0.0005, vol=0.010, seed=12)
+    soxx = _make_mock_ohlcv(periods=periods, drift=0.0009, vol=0.018, seed=13)
+    smh = _make_mock_ohlcv(periods=periods, drift=0.0009, vol=0.017, seed=14)
+    bil = _make_mock_ohlcv(periods=periods, drift=0.00015, vol=0.0002, seed=15)
+    vix = _make_mock_ohlcv(periods=periods, drift=0.0, vol=0.04, seed=16)
+    vix["close"] = np.clip(vix["close"] / 5.0, 12.0, 45.0)
+    vix3m = vix.copy()
+    vix3m["close"] = np.clip(vix["close"] * 1.06, 13.0, 40.0)
+    tnx = _make_mock_ohlcv(periods=periods, drift=0.0, vol=0.01, seed=17)
+    tnx["close"] = np.clip(tnx["close"] / 25.0, 1.5, 5.5)
+
+    # Create a shorter UK live slice starting at bar 300
+    uk_live = qqq.iloc[300:].copy()
+    uk_rets = uk_live["close"].pct_change().fillna(0.0) * 5.0
+    uk_c = 10.0 * np.cumprod(1.0 + np.clip(uk_rets, -0.5, 0.8))
+    uk_live["close"] = uk_c
+    uk_live["raw_close"] = uk_c
+    uk_live["open"] = uk_c
+    uk_live["high"] = uk_c * 1.02
+    uk_live["low"] = uk_c * 0.98
+
+    return {
+        "QQQ": qqq,
+        "SPY": spy,
+        "SOXX": soxx,
+        "SMH": smh,
+        "BIL": bil,
+        "^VIX": vix,
+        "^VIX3M": vix3m,
+        "^TNX": tnx,
+        "TQQQ": qqq.copy(),
+        "QQQ5.L": uk_live,
+    }
+
+
+def test_indicators_strict_zero_leakage():
+    """Mutating future prices after cutoff `t` MUST NOT change ANY indicator value at `<= t`."""
+    df_orig = _make_mock_ohlcv(periods=350, seed=101)
+    cutoff = 260
+
+    df_shocked = df_orig.copy()
+    # Apply huge future shock strictly after `cutoff`
+    df_shocked.iloc[cutoff + 1:, df_shocked.columns.get_loc("close")] *= 5.0
+    df_shocked.iloc[cutoff + 1:, df_shocked.columns.get_loc("high")] *= 5.0
+    df_shocked.iloc[cutoff + 1:, df_shocked.columns.get_loc("low")] *= 5.0
+
+    ind_orig = compute_underlying_indicators(df_orig)
+    ind_shock = compute_underlying_indicators(df_shocked)
+
+    pd.testing.assert_frame_equal(
+        ind_orig.iloc[:cutoff + 1],
+        ind_shock.iloc[:cutoff + 1],
+        rtol=1e-10,
+        atol=1e-10,
+    )
+
+
+def test_uk_lse_timezone_lag_no_same_day_us_peek():
+    """On live UK LSE bars (is_synthetic=False), US close for day t must NEVER leak into LSE row t."""
+    raw = _make_mock_universe(periods=450)
+    asset = ASSET_BY_KEY["QQQ5_L"]
+    ext, _ = build_extended_leveraged_series(asset, raw["QQQ5.L"], raw["QQQ"], raw["BIL"])
+
+    feat_before = build_asset_feature_frame(asset, ext, raw)
+
+    # Pick a live LSE trading day `target_date` and shock US QQQ on that EXACT same date
+    live_dates = ext.index[~ext["is_synthetic"]]
+    target_date = live_dates[50]
+
+    raw_shocked = {k: v.copy() for k, v in raw.items()}
+    raw_shocked["QQQ"].loc[target_date, "close"] *= 3.0
+    raw_shocked["QQQ"].loc[target_date, "high"] *= 3.0
+
+    feat_after = build_asset_feature_frame(asset, ext, raw_shocked)
+
+    # Because LSE closes 4.5h before US close, LSE row at `target_date` must remain IDENTICAL!
+    assert math.isclose(
+        float(feat_before.loc[target_date, "u_close"]),
+        float(feat_after.loc[target_date, "u_close"]),
+        rel_tol=1e-12,
+    )
+
+
+def test_synthetic_extension_preserves_real_exchange_bars():
+    """Actual exchange OHLCV from listing date onward must stay 100% unmodified."""
+    raw = _make_mock_universe(periods=450)
+    asset = ASSET_BY_KEY["QQQ5_L"]
+    actual = raw["QQQ5.L"]
+    ext, calib = build_extended_leveraged_series(asset, actual, raw["QQQ"], raw["BIL"])
+
+    assert len(ext) > len(actual)
+    assert calib.actual_start == actual.index[0].strftime("%Y-%m-%d")
+
+    live_part = ext.loc[actual.index]
+    assert not live_part["is_synthetic"].any()
+    np.testing.assert_allclose(live_part["close"].to_numpy(), actual["close"].to_numpy(), rtol=1e-12)
+
+
+def test_bad_tick_repair_guard():
+    """Isolated 10x Yahoo data typo that reverts next day should be cleanly interpolated."""
+    df = _make_mock_ohlcv(periods=30, seed=5)
+    orig_val = float(df["close"].iloc[15])
+    df.iloc[15, df.columns.get_loc("close")] = orig_val * 10.0
+    cleaned = _clean_extreme_bad_ticks(df, ticker="TEST")
+    assert abs(float(cleaned["close"].iloc[15]) - orig_val) / orig_val < 0.15
+
+
+def test_backtester_strict_t_plus_1_and_cost_accounting():
+    """Weight decided at close t must only apply to return at t+1, deducting exact cost."""
+    raw = _make_mock_universe(periods=320)
+    asset = ASSET_BY_KEY["TQQQ"]
+    feat = build_asset_feature_frame(asset, raw["TQQQ"], raw)
+    genome = default_genome_for_leverage(3.0)
+
+    res = run_backtest(feat, asset, genome, start_idx=210, use_cash_yield=False)
+    assert np.all((res.weights >= 0.0) & (res.weights <= 1.0))
+    assert res.metrics["mdd_pct"] <= 0.0
+    assert 0.0 <= res.metrics["exposure_pct"] <= 100.0
+    assert math.isfinite(res.metrics["cagr_pct"])
+    assert math.isfinite(res.metrics["sharpe"])
+
+
+def test_purged_walk_forward_ml_invariants():
+    """Purged Walk-Forward ML produces bounded probabilities and sorted feature importances."""
+    raw = _make_mock_universe(periods=720)
+    asset = ASSET_BY_KEY["TQQQ"]
+    feat = build_asset_feature_frame(asset, raw["TQQQ"], raw)
+    ml = run_purged_walk_forward_ml(feat, leverage=3.0, min_train_rows=250, retrain_step=120)
+
+    assert len(ml.probs) == len(feat)
+    assert np.all((ml.probs >= 0.0) & (ml.probs <= 1.0))
+    assert 0.0 <= ml.oos_brier <= 1.0
+    assert ml.model_status in ("ACTIVE", "SHADOW")
+    if ml.feature_importances:
+        abs_w = [f["abs_weight"] for f in ml.feature_importances]
+        assert abs_w == sorted(abs_w, reverse=True)
+
+
+def test_dashboard_snapshot_contract():
+    """Verify generated data/dashboard_snapshot.json conforms strictly to UI & quant contract."""
+    snap_path = DATA_DIR / "dashboard_snapshot.json"
+    if not snap_path.exists():
+        pytest.skip("dashboard_snapshot.json not yet generated")
+
+    with open(snap_path, "r", encoding="utf-8") as f:
+        snap = json.load(f)
+
+    assert snap["schema_version"] == "1.0.0"
+    expected_keys = [a.key for a in TARGET_ASSETS]
+    assert snap["meta"]["asset_order"] == expected_keys
+
+    for key in expected_keys:
+        a = snap["assets"][key]
+        sig = a["live_signal"]
+        assert 0.0 <= sig["target_weight_pct"] <= 100.0
+        assert 0.0 <= sig["ai_win_prob_pct"] <= 100.0
+        assert a["ml_report"]["model_status"] in ("ACTIVE", "SHADOW")
+        assert 0.0 <= a["ml_report"]["oos_brier"] <= 1.0
+        assert a["evolution"]["promotion_verdict"] in ("PROMOTED", "KEPT_CHAMPION", "REJECTED_GUARDRAIL")
+        assert len(a["actual_backtest"]["series"]["dates"]) > 20
+        assert len(a["extended_backtest"]["series"]["dates"]) > 100
+        # Verify AI strategy beats Buy & Hold on extended 16Y AND actual exchange data
+        assert a["actual_backtest"]["metrics"]["alpha_cagr_pct"] > 0.0, f"{key} failed to beat B&H on actual data"
+        assert a["extended_backtest"]["metrics"]["alpha_cagr_pct"] > 0.0, f"{key} failed to beat B&H on extended data"

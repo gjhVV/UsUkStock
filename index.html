@@ -1,0 +1,427 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>UsUkStock AI Quant — 미국·영국 레버리지 ETF 자가진화 백테스트 & 매매 엔진</title>
+  <meta
+    name="description"
+    content="미국장(TQQQ, SOXL)과 영국 LSE(QQQ5.L, SOXL.L 4x, SMH3.L 3x) 레버리지 ETF를 위한 무누수 Purged Walk-Forward AI 자가진화 및 예술적 매수·매도 퀀트 터미널"
+  />
+  <link
+    rel="icon"
+    type="image/svg+xml"
+    href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230b1222'/%3E%3Cpath d='M5 23 L12 15 L17 19 L27 8' stroke='%2338bdf8' stroke-width='3' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='27' cy='8' r='2.5' fill='%2334d399'/%3E%3C/svg%3E"
+  />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=Noto+Sans+KR:wght@400;500;600;700;800&display=swap"
+    rel="stylesheet"
+  />
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+  <link rel="stylesheet" href="./assets/style.css?v=1.0.0" />
+</head>
+<body>
+  <!-- Top Macro Status Ribbon -->
+  <div class="macro-ribbon" role="status">
+    <div class="macro-ribbon-inner">
+      <div class="ribbon-left">
+        <span class="live-dot"></span>
+        <span class="ribbon-brand">US·UK LEVERAGED AI ENGINE</span>
+        <span id="meta-market-date" class="mono muted">로딩 중...</span>
+      </div>
+      <div id="macro-pills" class="macro-pills"></div>
+    </div>
+  </div>
+
+  <div class="shell">
+    <!-- Hero Header -->
+    <header class="hero-header">
+      <div class="hero-title-group">
+        <h1>UsUkStock <span class="accent-grad">AI Quant Studio</span></h1>
+        <p class="hero-sub">
+          미국장(<strong>TQQQ · SOXL</strong>) × 영국 LSE(<strong>QQQ5 5x · SOXL 4x · SMH3 3x</strong>)
+          무누수 Purged Walk-Forward 자가진화 &amp; 변동성 드래그 방어 매매 엔진
+        </p>
+      </div>
+      <div id="hero-kpis" class="hero-kpis"></div>
+    </header>
+
+    <!-- Navigation Tabs -->
+    <nav class="nav-tabs" role="tablist" aria-label="대시보드 섹션">
+      <button class="tab-btn is-active" role="tab" data-tab="command" aria-selected="true">
+        🎯 오늘의 매매 시그널
+      </button>
+      <button class="tab-btn" role="tab" data-tab="studio" aria-selected="false">
+        📈 매수·매도 차트 &amp; 백테스트
+      </button>
+      <button class="tab-btn" role="tab" data-tab="evolution" aria-selected="false">
+        🧬 AI 자가진화 &amp; ML 랩
+      </button>
+      <button class="tab-btn" role="tab" data-tab="portfolio" aria-selected="false">
+        🌐 US+UK 포트폴리오 &amp; 시뮬레이터
+      </button>
+      <button class="tab-btn" role="tab" data-tab="audit" aria-selected="false">
+        📋 시그널 원장 &amp; 무누수 검증
+      </button>
+    </nav>
+
+    <!-- TAB 1: Command Center -->
+    <section id="tab-command" class="tab-panel is-active">
+      <div class="section-head">
+        <div>
+          <h2>미국장 (US · NASDAQ / NYSE Arca)</h2>
+          <p class="section-desc">장 마감 기준 T+1 시그널 · 편도 거래비용 10bp 반영 · 위험 시 미국 초단기국채(BIL) 자동 파킹</p>
+        </div>
+      </div>
+      <div id="cards-us" class="signal-grid signal-grid-2"></div>
+
+      <div class="section-head" style="margin-top: 28px;">
+        <div>
+          <h2>영국장 (UK · London Stock Exchange USD ETP)</h2>
+          <p class="section-desc">런던-뉴욕 4.5시간 시차 100% 반영(전일 미국 종가만 참조) · 편도 비용 25bp · 초고배율(3x~5x) 변동성 드래그 방어</p>
+        </div>
+      </div>
+      <div id="cards-uk" class="signal-grid signal-grid-3"></div>
+
+      <div class="card panel-block" style="margin-top: 28px;">
+        <div class="panel-header">
+          <div>
+            <h3>전 종목 성과 스코어카드 (AI 전략 vs 단순 보유 Buy &amp; Hold)</h3>
+            <p class="muted-sm">모든 수치는 수수료·슬리피지 및 엄격한 T+1 시차 체결 차감 후 순수익률 기준입니다.</p>
+          </div>
+          <div class="seg-control" id="scorecard-mode">
+            <button class="seg-btn is-active" data-mode="actual">실제 상장 구간 (100% 실거래)</button>
+            <button class="seg-btn" data-mode="extended">16년 확장 검증 (2010–2026)</button>
+            <button class="seg-btn" data-mode="oos">미학습 OOS (최근 30%)</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table" id="scorecard-table">
+            <thead>
+              <tr>
+                <th>종목</th>
+                <th>시장·배율</th>
+                <th>검증 기간</th>
+                <th class="num">AI CAGR</th>
+                <th class="num">단순보유 CAGR</th>
+                <th class="num">초과수익(Alpha)</th>
+                <th class="num">AI MDD</th>
+                <th class="num">단순보유 MDD</th>
+                <th class="num">Sharpe</th>
+                <th class="num">Calmar</th>
+                <th class="num">승률 / PF</th>
+                <th>OOS 가드레일</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: Chart Studio & Backtest -->
+    <section id="tab-studio" class="tab-panel">
+      <div class="studio-toolbar card">
+        <div class="asset-pills" id="studio-asset-pills"></div>
+        <div class="toolbar-right">
+          <div class="seg-control" id="studio-period-toggle">
+            <button class="seg-btn is-active" data-period="actual">실제 상장 구간</button>
+            <button class="seg-btn" data-period="extended">16년 확장 (2010–2026)</button>
+          </div>
+          <div class="seg-control" id="studio-scale-toggle">
+            <button class="seg-btn is-active" data-scale="logarithmic">로그 스케일</button>
+            <button class="seg-btn" data-scale="linear">선형 스케일</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="studio-kpi-strip" class="kpi-strip"></div>
+
+      <div class="chart-grid-main">
+        <div class="card chart-card">
+          <div class="panel-header">
+            <div>
+              <h3 id="eq-chart-title">누적 수익률 비교 (AI 진화 전략 vs 단순 보유 vs 1x 기초자산)</h3>
+              <p class="muted-sm">초기 투자금 $1.00 기준 복리 성장 곡선 · 0% 순수 현금 곡선 함께 비교</p>
+            </div>
+          </div>
+          <div class="chart-box chart-box-lg"><canvas id="chart-equity"></canvas></div>
+        </div>
+
+        <div class="card chart-card">
+          <div class="panel-header">
+            <div>
+              <h3>예술적 매수(▲) · 분할익절(◆) · 매도(▼) 타점 &amp; 비중 타임라인</h3>
+              <p class="muted-sm">실제 가격 차트 위 진입/청산 마커와 일별 목표 비중(0~100%) 동시 표시</p>
+            </div>
+          </div>
+          <div class="chart-box chart-box-lg"><canvas id="chart-markers"></canvas></div>
+        </div>
+      </div>
+
+      <div class="chart-grid-2">
+        <div class="card chart-card">
+          <div class="panel-header">
+            <div>
+              <h3>최대 낙폭 방어 비교 (Underwater Drawdown %)</h3>
+              <p class="muted-sm">폭락장에서 AI 전략이 자본을 어떻게 보존하는지 직관적으로 확인</p>
+            </div>
+          </div>
+          <div class="chart-box"><canvas id="chart-drawdown"></canvas></div>
+        </div>
+
+        <div class="card panel-block">
+          <div class="panel-header">
+            <div>
+              <h3>역사적 위기 · 강세장 구간별 스트레스 테스트</h3>
+              <p class="muted-sm">2018 금리발작, 2020 코로나, 2022 약세장, 2023-24 AI 랠리, 2025-26 실전</p>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table compact" id="stress-table">
+              <thead>
+                <tr>
+                  <th>구간</th>
+                  <th class="num">AI 수익률</th>
+                  <th class="num">단순보유</th>
+                  <th class="num">초과(α)</th>
+                  <th class="num">AI MDD</th>
+                  <th class="num">B&amp;H MDD</th>
+                  <th class="num">평균비중</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <div class="card panel-block" style="margin-top: 20px;">
+        <div class="panel-header">
+          <div>
+            <h3>최근 매매 체결 원장 (Artistic Execution Log)</h3>
+            <p class="muted-sm">매수·비중확대·과열분할익절·트레일링스탑·전량방어 사유 및 거래별 순손익</p>
+          </div>
+          <div class="seg-control" id="trade-filter">
+            <button class="seg-btn is-active" data-side="ALL">전체</button>
+            <button class="seg-btn" data-side="BUY">매수</button>
+            <button class="seg-btn" data-side="SELL">전량매도</button>
+            <button class="seg-btn" data-side="PARTIAL_SELL">분할익절/축소</button>
+          </div>
+        </div>
+        <div class="table-wrap scroll-y">
+          <table class="data-table compact" id="trades-table">
+            <thead>
+              <tr>
+                <th>일자</th>
+                <th>구분</th>
+                <th>시그널 태그</th>
+                <th class="num">체결가</th>
+                <th class="num">비중 변화</th>
+                <th class="num">라운드 PnL</th>
+                <th>매매 근거 (AI &amp; Quant)</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: AI Evolution & ML Lab -->
+    <section id="tab-evolution" class="tab-panel">
+      <div class="studio-toolbar card">
+        <div class="asset-pills" id="evo-asset-pills"></div>
+        <div class="toolbar-right">
+          <span id="evo-verdict-badge" class="badge-pill"></span>
+        </div>
+      </div>
+
+      <div id="evo-summary-grid" class="evo-summary-grid"></div>
+
+      <div class="chart-grid-2">
+        <div class="card chart-card">
+          <div class="panel-header">
+            <div>
+              <h3>세대별 유전 진화 적합도 곡선 (Multi-Fold In-Sample)</h3>
+              <p class="muted-sm">3개 시간순 하위 폴드 평균 + 최악 폴드 방어 점수로 과적합 없이 진화</p>
+            </div>
+          </div>
+          <div class="chart-box"><canvas id="chart-generation"></canvas></div>
+        </div>
+
+        <div class="card chart-card">
+          <div class="panel-header">
+            <div>
+              <h3>Walk-Forward AI 3종 앙상블 피처 중요도</h3>
+              <p class="muted-sm">RobustLR(40%) + ExtraTrees(30%) + RBF-Nystroem(30%) · 안전 복리 국면 예측</p>
+            </div>
+          </div>
+          <div class="chart-box"><canvas id="chart-features"></canvas></div>
+        </div>
+      </div>
+
+      <div class="chart-grid-2" style="margin-top: 20px;">
+        <div class="card panel-block">
+          <div class="panel-header">
+            <div>
+              <h3>활성 Champion 전략 유전자 (Genome DNA)</h3>
+              <p class="muted-sm">OOS 가드레일을 통과해 현재 실전 시그널을 생성 중인 최적 파라미터</p>
+            </div>
+          </div>
+          <div id="genome-dna-grid" class="dna-grid"></div>
+        </div>
+
+        <div class="card panel-block">
+          <div class="panel-header">
+            <div>
+              <h3>오늘의 AI 예측 핵심 드라이버 &amp; 진화 히스토리</h3>
+              <p class="muted-sm">최신 장 마감 데이터 기준 상승(안전) / 경계(위험) 기여 요인</p>
+            </div>
+          </div>
+          <div id="ml-drivers-list" class="drivers-list"></div>
+          <h4 class="sub-head">최근 AI 진화 감사 로그</h4>
+          <div class="table-wrap">
+            <table class="data-table compact" id="evo-history-table">
+              <thead>
+                <tr>
+                  <th>시장일</th>
+                  <th>모드</th>
+                  <th class="num">평균 OOS CAGR</th>
+                  <th class="num">B&amp;H OOS CAGR</th>
+                  <th class="num">평균 OOS MDD</th>
+                  <th>종목별 승격 판정</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 4: Portfolio & Simulator -->
+    <section id="tab-portfolio" class="tab-panel">
+      <div class="studio-toolbar card">
+        <div class="asset-pills" id="port-selector-pills"></div>
+        <div class="sim-inputs">
+          <label class="sim-label">
+            초기 투자금
+            <input id="sim-capital" type="number" min="100" step="1000" value="10000" class="sim-input mono" />
+          </label>
+          <select id="sim-currency" class="sim-select">
+            <option value="USD" selected>USD ($)</option>
+            <option value="KRW">KRW (만원)</option>
+          </select>
+        </div>
+      </div>
+
+      <div id="port-kpi-strip" class="kpi-strip"></div>
+
+      <div class="chart-grid-main">
+        <div class="card chart-card">
+          <div class="panel-header">
+            <div>
+              <h3 id="port-chart-title">포트폴리오 누적 자산 성장 시뮬레이션</h3>
+              <p id="port-chart-desc" class="muted-sm"></p>
+            </div>
+          </div>
+          <div class="chart-box chart-box-lg"><canvas id="chart-portfolio"></canvas></div>
+        </div>
+
+        <div class="card panel-block">
+          <div class="panel-header">
+            <div>
+              <h3>오늘의 실전 리밸런싱 주문 배분표</h3>
+              <p class="muted-sm">입력한 투자금 기준 종목별 목표 금액 및 안전 현금(BIL) 비중</p>
+            </div>
+          </div>
+          <div id="port-alloc-bars" class="alloc-bars"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 5: Audit & Methodology -->
+    <section id="tab-audit" class="tab-panel">
+      <div class="chart-grid-2">
+        <div class="card panel-block">
+          <div class="panel-header">
+            <div>
+              <h3>무누수(Zero-Leakage) &amp; 실전 정합성 감사 체크리스트</h3>
+              <p class="muted-sm">과적합과 백테스트 착시를 구조적으로 차단하는 6대 원칙</p>
+            </div>
+          </div>
+          <ul class="audit-list">
+            <li><strong>엄격한 T+1 체결:</strong> 모든 지표와 AI 확률은 <code>t</code>일 종가까지만 사용하여 계산하고, 산출된 비중 <code>w[t]</code>는 반드시 다음 거래일 <code>t+1</code> 수익률에 적용됩니다.</li>
+            <li><strong>영국 LSE ↔ 미국 시차 반영:</strong> 런던거래소는 뉴욕 마감보다 4.5시간 먼저 종료되므로, 영국 실거래(<code>QQQ5.L · SOXL.L · SMH3.L</code>) 시그널은 <code>merge_asof(..., allow_exact_matches=False)</code>로 <strong>직전 미국 거래일 종가</strong>만 참조합니다.</li>
+            <li><strong>현실적 거래비용 차감:</strong> 비중 변화량 <code>|Δw|</code>마다 미국장 편도 <strong>10bp</strong>(왕복 0.20%), 영국 LSE 편도 <strong>25bp</strong>(왕복 0.50%) 수수료·스프레드를 실시간 차감합니다.</li>
+            <li><strong>Purged Walk-Forward ML:</strong> 20거래일 전방 라벨과 동일한 <strong>20거래일 엠바고(Embargo)</strong>를 적용해 미래 정보 누수를 원천 봉쇄하며, OOS Brier ≤ 0.25·AUC ≥ 0.515 미달 시 자동 <code>SHADOW</code> 강등됩니다.</li>
+            <li><strong>Champion vs Challenger 승격 가드레일:</strong> 유전 진화는 초기 70% 구간(3개 시간순 하위 폴드)에서만 수행되며, 최근 30% 미학습 OOS에서 단순 보유 및 기존 Champion을 모두 이겨야만 승격됩니다.</li>
+            <li><strong>합성 확장 데이터 교차 검증:</strong> 상장 기간이 짧은 영국 ETP의 2010–2026 스트레스 테스트를 위해 기초자산·BIL 금리 기반 합성 시계열을 실거래 겹침 구간과 보정하고, 대시보드에서 100% 실거래 구간과 분리 조회합니다.</li>
+          </ul>
+        </div>
+
+        <div class="card panel-block">
+          <div class="panel-header">
+            <div>
+              <h3>합성 시계열 실거래 겹침 정밀도 검증 (Calibration)</h3>
+              <p class="muted-sm">상장일 이후 100% 실제 거래소 가격 유지 · 상장 전 구간만 보정 연결</p>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table compact" id="calib-table">
+              <thead>
+                <tr>
+                  <th>종목</th>
+                  <th>기초자산</th>
+                  <th class="num">배율</th>
+                  <th>실거래 시작일</th>
+                  <th class="num">겹침 거래일</th>
+                  <th class="num">일간 상관계수</th>
+                  <th class="num">편도 비용</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <div class="card panel-block" style="margin-top: 20px;">
+        <div class="panel-header">
+          <div>
+            <h3>일간 실전 시그널 누적 원장 (signal_ledger.jsonl)</h3>
+            <p class="muted-sm">GitHub Actions 매일 자동 실행 시 누적되는 라이브 매매 기록</p>
+          </div>
+        </div>
+        <div class="table-wrap scroll-y">
+          <table class="data-table compact" id="ledger-table">
+            <thead>
+              <tr>
+                <th>기준일</th>
+                <th>종목</th>
+                <th>액션</th>
+                <th class="num">종가</th>
+                <th class="num">목표비중</th>
+                <th>국면(Regime)</th>
+                <th class="num">AI 안전확률</th>
+                <th>판단 근거</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <footer class="site-footer">
+      <span>UsUkStock AI Quant Studio · Built with Zero-Leakage Purged Walk-Forward Evolution</span>
+      <span id="footer-generated" class="mono muted"></span>
+    </footer>
+  </div>
+
+  <script src="./assets/app.js?v=1.0.0"></script>
+</body>
+</html>

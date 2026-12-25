@@ -1,0 +1,77 @@
+name: Daily US·UK AI Quant Evolution & Snapshot
+
+on:
+  schedule:
+    # Runs weekdays at 22:30 UTC (07:30 KST next morning, after both LSE & US market close)
+    - cron: "30 22 * * 1-5"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "실행 모드 (evolve: Purged Walk-Forward 유전 진화 / daily: 활성 Champion 일간 시그널 갱신)"
+        type: choice
+        default: "evolve"
+        options:
+          - evolve
+          - daily
+      generations:
+        description: "유전 진화 세대 수 (evolve 모드 전용)"
+        type: string
+        default: "10"
+      population:
+        description: "세대당 개체 수 (evolve 모드 전용)"
+        type: string
+        default: "28"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: usuk-quant-daily-evolve
+  cancel-in-progress: false
+
+jobs:
+  evolve-and-publish:
+    name: Fetch US/UK Data, Evolve AI & Update Dashboard
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip setuptools wheel
+          pip install -r requirements.txt
+          pip install -e .
+
+      - name: Run zero-leakage & contract test suite
+        run: pytest -q
+
+      - name: Run UsUkStock AI Evolution & Signal Pipeline
+        run: |
+          MODE="${{ github.event.inputs.mode || 'evolve' }}"
+          GENS="${{ github.event.inputs.generations || '10' }}"
+          POP="${{ github.event.inputs.population || '28' }}"
+          python scripts/run_pipeline.py --mode "$MODE" --force-refresh --generations "$GENS" --population "$POP"
+
+      - name: Verify generated dashboard snapshot contract
+        run: pytest -q tests/test_zero_leakage_and_quant.py -k "snapshot_contract"
+
+      - name: Commit & push updated AI snapshots
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/dashboard_snapshot.json data/champions.json data/signal_ledger.jsonl data/evolution_history.jsonl
+          if git diff --cached --quiet; then
+            echo "No snapshot changes to commit."
+          else
+            git commit -m "chore(ai): daily US/UK ETF quant evolution & signal update ($(date -u +%Y-%m-%d))"
+            git push
+          fi
