@@ -249,3 +249,24 @@ def test_runtime_snapshot_invariant_validator():
     bad["assets"]["TQQQ"]["live_signal"]["target_weight_pct"] = 150.0
     with pytest.raises(ValueError, match="target_weight_pct"):
         validate_snapshot_invariants(bad)
+
+
+def test_causal_fear_greed_and_fear_boost():
+    """Fear & Greed composite is bounded [0, 100], causal, and triggers C_FEAR_BOOST on extreme fear."""
+    raw = _make_mock_universe(periods=320)
+    mac = compute_macro_indicators(raw)
+    assert "fear_greed_score" in mac.columns
+    assert np.all((mac["fear_greed_score"] >= 0.0) & (mac["fear_greed_score"] <= 100.0))
+
+    asset = ASSET_BY_KEY["TQQQ"]
+    feat = build_asset_feature_frame(asset, raw["TQQQ"], raw, macro_df=mac)
+    # Force an extreme fear + oversold + VIX peak-out bar on the last row
+    feat.iloc[-1, feat.columns.get_loc("fear_greed_score")] = 10.0
+    feat.iloc[-1, feat.columns.get_loc("u_rsi2")] = 8.0
+    feat.iloc[-1, feat.columns.get_loc("vix_off_peak_pct")] = -3.0
+    feat.iloc[-1, feat.columns.get_loc("u_dist_sma200_pct")] = -8.0
+
+    g = StrategyGenome(fg_fear_th=15.0, fg_fear_floor=0.50)
+    w, tags, _, _ = generate_artistic_weights(feat, g, leverage=3.0)
+    assert w[-1] >= 0.50
+    assert tags[-1] == "FEAR_SNIPER_BUY"

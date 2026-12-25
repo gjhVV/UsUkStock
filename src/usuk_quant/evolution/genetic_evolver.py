@@ -251,6 +251,8 @@ def _archetype_seeds(leverage: float) -> List[StrategyGenome]:
         tnx_shock_dampen=0.72,
         fast_trim_rsi5=86.0,
         fast_trim_to=0.68,
+        fg_fear_th=15.0,
+        fg_fear_floor=0.50,
     )
     return [base, s_trend, s_agile, s_def, s_comp, s_watchdog, s_composer]
 
@@ -284,6 +286,8 @@ _GENE_SCALES = {
     "tnx_shock_dampen": 0.12,
     "fast_trim_rsi5": 3.0,
     "fast_trim_to": 0.12,
+    "fg_fear_th": 3.5,
+    "fg_fear_floor": 0.15,
 }
 
 

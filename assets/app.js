@@ -44,6 +44,8 @@ const GENOME_LABELS = {
   tnx_shock_dampen: "금리쇼크 방어 감속배수",
   fast_trim_rsi5: "단기과열 분할익절 RSI(5)",
   fast_trim_to: "단기과열 축소 목표비중",
+  fg_fear_th: "극단공포 반등 임계 (F&G)",
+  fg_fear_floor: "극단공포 최소 비중",
 };
 
 const REGIME_KR = {
@@ -179,6 +181,11 @@ function renderMacroAndHero() {
   const phBadge = ph
     ? `<span class="macro-pill">AI 헬스<strong class="${ph.all_assets_ok ? "pos" : "neg"}">${ph.active_ml_count}/5 ACTIVE · AUC ${ph.avg_ml_auc.toFixed(3)}</strong></span>`
     : "";
+  const fgVal = mp.fear_greed;
+  const fgCls = fgVal <= 20 ? "neg" : fgVal >= 75 ? "pos" : "";
+  const fgBadge = fgVal !== undefined
+    ? `<span class="macro-pill">공포탐욕<strong class="${fgCls}">${Number(fgVal).toFixed(0)}/100</strong></span>`
+    : "";
 
   document.getElementById("macro-pills").innerHTML = `
     <span class="macro-pill">VIX<strong>${mp.vix.toFixed(1)}</strong></span>
@@ -187,6 +194,7 @@ function renderMacroAndHero() {
     <span class="macro-pill">QQQ<strong>$${mp.qqq_close.toFixed(2)}</strong></span>
     <span class="macro-pill">SOXX<strong>$${mp.soxx_close.toFixed(2)}</strong></span>
     <span class="macro-pill">SPY vs 200MA<strong class="${clsSign(mp.spy_dist200_pct)}">${fmtPct(mp.spy_dist200_pct, 1)}</strong></span>
+    ${fgBadge}
     ${phBadge}
   `;
 

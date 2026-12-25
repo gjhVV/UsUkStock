@@ -321,6 +321,25 @@ def compute_macro_indicators(raw_data: Dict[str, pd.DataFrame]) -> pd.DataFrame:
     spy_dist200_pct = ((spy_c / spy_sma200.clip(lower=1e-9)) - 1.0) * 100.0
     spy_roc20_pct = spy_c.pct_change(20).fillna(0.0) * 100.0
 
+    # Causal Fear & Greed Composite (0..100, 252d rolling percentile rank)
+    def _pct_rank_252(ser: pd.Series, invert: bool = False) -> pd.Series:
+        sc = ser.rolling(252, min_periods=40).apply(
+            lambda arr: float(np.mean(arr <= arr[-1]) * 100.0), raw=True
+        ).fillna(50.0)
+        return (100.0 - sc) if invert else sc
+
+    fg_mom = _pct_rank_252(spy_c / spy_c.rolling(125, min_periods=30).mean().clip(lower=1e-9) - 1.0)
+    fg_vix = _pct_rank_252(vix / vix.rolling(50, min_periods=20).mean().clip(lower=1.0) - 1.0, invert=True)
+    if all(sym in raw_data for sym in ("HYG", "IEF", "TLT")):
+        hyg_c = raw_data["HYG"]["close"].reindex(idx).ffill().bfill()
+        ief_c = raw_data["IEF"]["close"].reindex(idx).ffill().bfill()
+        tlt_c = raw_data["TLT"]["close"].reindex(idx).ffill().bfill()
+        fg_credit = _pct_rank_252((hyg_c / ief_c.clip(lower=1e-9)).pct_change(20).fillna(0.0))
+        fg_safe = _pct_rank_252((spy_c / tlt_c.clip(lower=1e-9)).pct_change(20).fillna(0.0))
+        fear_greed_score = (fg_mom + fg_vix + fg_credit + fg_safe) / 4.0
+    else:
+        fear_greed_score = (fg_mom + fg_vix) / 2.0
+
     return pd.DataFrame(
         {
             "vix_level": vix,
@@ -333,6 +352,7 @@ def compute_macro_indicators(raw_data: Dict[str, pd.DataFrame]) -> pd.DataFrame:
             "tnx_chg20_bp": tnx_chg20_bp,
             "spy_dist200_pct": spy_dist200_pct,
             "spy_roc20_pct": spy_roc20_pct,
+            "fear_greed_score": fear_greed_score,
         },
         index=idx,
     )

@@ -36,6 +36,8 @@ def _korean_action_badge(tag: str, weight_pct: float, prev_weight_pct: float) ->
     """Return (Korean UI Badge, severity class)."""
     if tag == "DIP_SNIPER_BUY":
         return "🎯 스나이퍼 저점매수", "buy"
+    if tag == "FEAR_SNIPER_BUY":
+        return "😱 극단공포 반등매수", "buy"
     if tag == "DIP_SNIPER_HOLD":
         return "🎯 스나이퍼 반등보유", "buy"
     if tag == "EARLY_REVERSAL_BUY":
@@ -383,6 +385,7 @@ def run_full_pipeline(
                 "vix": round(float(last_mac["vix_level"]), 2),
                 "vix_term_ratio": round(float(last_mac["vix_term_ratio"]), 3),
                 "tnx_10y": round(float(last_mac["tnx_level"]), 2),
+                "fear_greed": round(float(last_mac.get("fear_greed_score", 50.0)), 1),
                 "spy_dist200_pct": round(float(last_mac["spy_dist200_pct"]), 2),
                 "qqq_close": round(float(last_qqq["close"]), 2),
                 "soxx_close": round(float(last_soxx["close"]), 2),
