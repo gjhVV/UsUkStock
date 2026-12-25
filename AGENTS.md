@@ -1,8 +1,15 @@
-# AGENTS.md — UsUkStock (Antigravity × Codex)
+# AGENTS.md — UsUkStock (Antigravity × Codex × Ponytail × Agent-Skills)
 
 ## Collaboration Model
 - **Antigravity**: 시스템 아키텍처 설계, GitHub Pages 대시보드(`index.html`, `assets/`), 스펙 정리, 통합 PR 검수 및 워크플로우 운영
 - **Codex**: 백엔드 퀀트 엔진(`src/usuk_quant/`), 신규 전략/헷지 실험, 알림·브로커 연동, 단위/계약 테스트(`tests/`) 작성 및 독립 코드 리뷰
+
+## Engineering Discipline (from `addyosmani/agent-skills` & `DietrichGebert/ponytail`)
+1. **Lifecycle**: `DEFINE` (스펙/계약 확인) → `PLAN` (수정 범위 최소화) → `BUILD` (가장 작은 완전한 변경) → `VERIFY` (`py_compile` + `pytest -v`) → `SHIP` (PR).
+2. **Smallest Complete Change (Ponytail)**:
+   - 요청되지 않은 추상화·래퍼·옵션·보일러플레이트 금지. 삭제가 추가보다 낫다.
+   - 사소하지 않은 새 로직(분기·루프·백테스트·머니 로직)은 반드시 최소 1개의 단위/계약 테스트를 남긴다.
+3. **Anti-Rationalization**: "대충 맞을 것", "테스트는 나중에" 금지. 변경 후 실제 명령 실행 결과로만 완료를 선언한다.
 
 ## Workflow Rules
 - `main` 브랜치에 직접 push하지 말고 반드시 `feat/codex-<작업명>` 또는 `fix/codex-<작업명>` 브랜치를 만들어 PR로 올릴 것

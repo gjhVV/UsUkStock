@@ -264,6 +264,15 @@ function renderCommandCards() {
       </div>
 
       <div class="sc-reason">${sig.reason}</div>
+      ${sig.committee ? `
+      <div class="sc-committee">
+        <div class="sc-comm-head">
+          <span>🏛️ AI 투자위원회 · ${sig.committee.stance_kr}</span>
+          <strong class="mono">확신도 ${sig.committee.conviction_score}/100</strong>
+        </div>
+        <div class="sc-comm-line"><span class="pos">Bull</span> ${sig.committee.bull_case}</div>
+        <div class="sc-comm-line"><span class="neg">Bear</span> ${sig.committee.bear_case}</div>
+      </div>` : ""}
 
       <div class="sc-perf-foot">
         <span>실거래 CAGR <strong class="mono pos">${fmtPct(am.cagr_pct, 1)}</strong> vs B&amp;H <strong class="mono ${clsSign(am.bh_cagr_pct)}">${fmtPct(am.bh_cagr_pct, 1)}</strong></span>

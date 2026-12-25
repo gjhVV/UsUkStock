@@ -15,6 +15,7 @@ from usuk_quant.config import DATA_DIR, EVOLUTION_POLICY, TARGET_ASSETS, AssetSp
 from usuk_quant.data.fetcher import fetch_all_market_data
 from usuk_quant.data.synthetic import build_all_extended_datasets
 from usuk_quant.engine.backtester import BacktestResult, run_backtest
+from usuk_quant.engine.committee import build_committee_brief
 from usuk_quant.engine.genome import StrategyGenome, default_genome_for_leverage
 from usuk_quant.engine.portfolio import build_multi_asset_portfolio
 from usuk_quant.evolution.genetic_evolver import (
@@ -150,6 +151,7 @@ def _build_live_signal(
         "stop_price": round(stop_p, 4) if stop_p else None,
         "stop_distance_pct": stop_dist,
         "reason": reason,
+        "committee": build_committee_brief(asset, last, w_now, ml_report.latest_prob_pct),
         "indicators": {
             "u_dist_sma200_pct": round(float(last["u_dist_sma200_pct"]), 2),
             "u_dist_sma50_pct": round(float(last["u_dist_sma50_pct"]), 2),

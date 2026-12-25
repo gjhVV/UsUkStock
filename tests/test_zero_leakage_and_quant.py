@@ -215,3 +215,18 @@ def test_dashboard_snapshot_contract():
         # Verify AI strategy beats Buy & Hold on extended 16Y AND actual exchange data
         assert a["actual_backtest"]["metrics"]["alpha_cagr_pct"] > 0.0, f"{key} failed to beat B&H on actual data"
         assert a["extended_backtest"]["metrics"]["alpha_cagr_pct"] > 0.0, f"{key} failed to beat B&H on extended data"
+        assert "committee" in sig and 0 <= sig["committee"]["conviction_score"] <= 100
+
+
+def test_investment_committee_brief_bounds():
+    """TradingAgents-style Bull/Bear/Risk committee produces bounded conviction and cited cases."""
+    from usuk_quant.engine.committee import build_committee_brief
+
+    raw = _make_mock_universe(periods=300)
+    asset = ASSET_BY_KEY["TQQQ"]
+    feat = build_asset_feature_frame(asset, raw["TQQQ"], raw)
+    brief = build_committee_brief(asset, feat.iloc[-1], target_weight_pct=75.0, ai_win_prob_pct=62.0)
+
+    assert 5 <= brief["conviction_score"] <= 98
+    assert brief["stance"] in ("CAPITAL_PRESERVATION", "AGGRESSIVE", "BALANCED", "DEFENSIVE")
+    assert len(brief["bull_case"]) > 0 and len(brief["bear_case"]) > 0
