@@ -360,11 +360,12 @@ def execute_paper_plan(
                 tkr = a["live_signal"]["ticker"]
                 holdings[k] = int(vts_holdings_by_ticker.get(tkr, 0))
 
+    mode_tag = "VTS" if use_live_vts else "DRY"
     plan = build_rebalance_plan(snapshot, holdings, cash_usd, pol)
     results: List[Dict[str, Any]] = []
 
     for order in plan:
-        idem_key = f"{market_date}:{order.asset_key}:{order.side}"
+        idem_key = f"{mode_tag}:{market_date}:{order.asset_key}:{order.side}"
         if idem_key in executed_keys:
             results.append({**order.to_dict(), "status": "SKIPPED_DUPLICATE"})
             continue
