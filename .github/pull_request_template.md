@@ -1,0 +1,14 @@
+## 작업 에이전트
+- [ ] Antigravity
+- [ ] Codex
+
+## 변경 요약
+- (무엇을 왜 바꿨는지 1~2줄)
+
+## 영향 범위
+- 수정된 주요 파일:
+
+## 확인 결과
+- [ ] `python -m py_compile $(git ls-files '*.py')` 통과
+- [ ] `pytest -v` 통과 (제로 리키지 & 스냅샷 계약 포함)
+- [ ] UI 변경 시 GitHub Pages / 브라우저 확인 완료 (해당 시)
