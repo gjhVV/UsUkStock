@@ -1,0 +1,72 @@
+name: KIS Paper Auto-Trader (US VTS + UK Shadow)
+
+on:
+  schedule:
+    # US 정규장 개장 안정화 (09:40 EST = 14:40 UTC) & 마감전 리밸런싱 (15:45 EST = 20:45 UTC)
+    - cron: "40 14 * * 1-5"
+    - cron: "45 20 * * 1-5"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Dry-run 시뮬레이션 (true=모의원장만 기록, false=한투 VTS 모의계좌 실주문)"
+        type: boolean
+        default: true
+      portfolio:
+        description: "운용 포트폴리오 (us_core: 미국 TQQQ+SOXL / master_us_uk: US+UK 통합)"
+        type: choice
+        default: "us_core"
+        options:
+          - us_core
+          - master_us_uk
+
+permissions:
+  contents: write
+
+concurrency:
+  group: kis-paper-trader
+  cancel-in-progress: false
+
+jobs:
+  kis-paper-trade:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip setuptools wheel
+          pip install -r requirements.txt
+          pip install -e .
+
+      - name: Pre-trade safety & contract gate
+        run: pytest -q
+
+      - name: Run KIS Paper-Trading Optimizer
+        env:
+          KIS_DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && format('{0}', inputs.dry_run) || vars.KIS_DRY_RUN || 'true' }}
+          KIS_PORTFOLIO_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.portfolio || vars.KIS_PORTFOLIO_MODE || 'us_core' }}
+          KIS_APP_KEY: ${{ secrets.KIS_APP_KEY }}
+          KIS_APP_SECRET: ${{ secrets.KIS_APP_SECRET }}
+          KIS_ACCOUNT_NO: ${{ secrets.KIS_ACCOUNT_NO }}
+        run: python scripts/run_kis_paper.py
+
+      - name: Commit updated KIS paper ledger
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/kis_paper_ledger.json
+          if git diff --cached --quiet; then
+            echo "No KIS ledger changes."
+          else
+            git commit -m "chore(kis): update KIS paper-trading ledger ($(date -u +%Y-%m-%d))"
+            git pull --rebase --autostash origin HEAD
+            git push
+          fi

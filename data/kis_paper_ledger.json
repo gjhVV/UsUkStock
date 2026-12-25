@@ -1,0 +1,32 @@
+{
+  "cash_usd": 25020.82,
+  "holdings": {
+    "TQQQ": 1374
+  },
+  "executed_keys": [
+    "2026-12-24:TQQQ:BUY"
+  ],
+  "history": [
+    {
+      "asset_key": "TQQQ",
+      "ticker": "TQQQ",
+      "excd": "NASD",
+      "channel": "KIS_VTS",
+      "side": "BUY",
+      "qty": 1374,
+      "ref_price": 54.49,
+      "limit_price": 54.57,
+      "prev_weight_pct": 0.0,
+      "target_weight_pct": 75.0,
+      "est_value_usd": 74979.18,
+      "reason": "⚡ 바닥전환 선제매수 (EARLY_REVERSAL_BUY)",
+      "executed_qty": 1374,
+      "market_date": "2026-12-24",
+      "status": "SIMULATED_DRY_RUN",
+      "timestamp": "2026-12-25T14:54:44.076084+00:00",
+      "broker_msg": ""
+    }
+  ],
+  "last_updated": "2026-12-25T14:54:44.076136+00:00",
+  "mode": "DRY_RUN"
+}
