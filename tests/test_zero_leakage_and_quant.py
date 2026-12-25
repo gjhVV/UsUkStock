@@ -230,3 +230,22 @@ def test_investment_committee_brief_bounds():
     assert 5 <= brief["conviction_score"] <= 98
     assert brief["stance"] in ("CAPITAL_PRESERVATION", "AGGRESSIVE", "BALANCED", "DEFENSIVE")
     assert len(brief["bull_case"]) > 0 and len(brief["bear_case"]) > 0
+
+
+def test_runtime_snapshot_invariant_validator():
+    """Runtime boundary validator rejects corrupted weights/alpha and accepts valid snapshots."""
+    from usuk_quant.pipeline import validate_snapshot_invariants
+
+    snap_path = DATA_DIR / "dashboard_snapshot.json"
+    if not snap_path.exists():
+        pytest.skip("dashboard_snapshot.json not yet generated")
+
+    with open(snap_path, "r", encoding="utf-8") as f:
+        snap = json.load(f)
+
+    validate_snapshot_invariants(snap)
+
+    bad = json.loads(json.dumps(snap))
+    bad["assets"]["TQQQ"]["live_signal"]["target_weight_pct"] = 150.0
+    with pytest.raises(ValueError, match="target_weight_pct"):
+        validate_snapshot_invariants(bad)

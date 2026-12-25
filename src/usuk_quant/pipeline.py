@@ -372,6 +372,12 @@ def run_full_pipeline(
             "market_date": market_date,
             "evolution_mode": "EVOLVE" if evolve else "DAILY_SIGNAL",
             "asset_order": [a.key for a in TARGET_ASSETS],
+            "pipeline_health": {
+                "all_assets_ok": len(assets_payload) == len(TARGET_ASSETS),
+                "active_ml_count": sum(1 for r in ml_by_key.values() if r.model_status == "ACTIVE"),
+                "avg_ml_auc": round(float(np.mean([r.oos_auc for r in ml_by_key.values()])), 3),
+                "validated_at": datetime.now(timezone.utc).isoformat(),
+            },
             "macro_pulse": {
                 "date": macro_df.index[-1].strftime("%Y-%m-%d"),
                 "vix": round(float(last_mac["vix_level"]), 2),
@@ -388,8 +394,39 @@ def run_full_pipeline(
         "signal_ledger_tail": ledger_rows[-50:][::-1],
     }
 
+    validate_snapshot_invariants(snapshot)
+
     output_path.parent.mkdir(parents=True, exist_ok=True)
     with open(output_path, "w", encoding="utf-8") as f:
         json.dump(snapshot, f, ensure_ascii=False, indent=2)
 
     return snapshot
+
+
+def validate_snapshot_invariants(snapshot: Dict[str, Any]) -> None:
+    """DeepSeek-Harness-style runtime boundary check before publishing dashboard_snapshot.json."""
+    violations: List[str] = []
+    if snapshot.get("schema_version") != "1.0.0":
+        violations.append(f"invalid schema_version: {snapshot.get('schema_version')}")
+
+    expected = [a.key for a in TARGET_ASSETS]
+    assets = snapshot.get("assets") or {}
+    for key in expected:
+        if key not in assets:
+            violations.append(f"missing asset: {key}")
+            continue
+        a = assets[key]
+        sig = a.get("live_signal") or {}
+        w = sig.get("target_weight_pct")
+        prob = sig.get("ai_win_prob_pct")
+        if not isinstance(w, (int, float)) or not math.isfinite(w) or not (0.0 <= w <= 100.0):
+            violations.append(f"{key}: invalid target_weight_pct={w}")
+        if not isinstance(prob, (int, float)) or not math.isfinite(prob) or not (0.0 <= prob <= 100.0):
+            violations.append(f"{key}: invalid ai_win_prob_pct={prob}")
+        for span in ("actual_backtest", "extended_backtest"):
+            alpha = ((a.get(span) or {}).get("metrics") or {}).get("alpha_cagr_pct")
+            if not isinstance(alpha, (int, float)) or not math.isfinite(alpha) or alpha <= 0.0:
+                violations.append(f"{key}.{span}: alpha_cagr_pct={alpha} must be > 0")
+
+    if violations:
+        raise ValueError("Snapshot invariant check failed: " + "; ".join(violations))

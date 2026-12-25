@@ -1,7 +1,7 @@
 {
   "TQQQ": {
     "version": 1,
-    "updated_at": "2026-12-25T13:59:19.727744+00:00",
+    "updated_at": "2026-12-25T14:03:10.249521+00:00",
     "promotion_verdict": "KEPT_CHAMPION",
     "promotion_reason": "일간 시그널 업데이트 모드 (기존 검증 Champion 유지)",
     "oos_split_date": "2022-02-17",
@@ -120,7 +120,7 @@
   },
   "SOXL": {
     "version": 1,
-    "updated_at": "2026-12-25T13:59:19.727744+00:00",
+    "updated_at": "2026-12-25T14:03:10.249521+00:00",
     "promotion_verdict": "KEPT_CHAMPION",
     "promotion_reason": "일간 시그널 업데이트 모드 (기존 검증 Champion 유지)",
     "oos_split_date": "2022-02-17",
@@ -239,7 +239,7 @@
   },
   "QQQ5_L": {
     "version": 2,
-    "updated_at": "2026-12-25T13:59:19.727744+00:00",
+    "updated_at": "2026-12-25T14:03:10.249521+00:00",
     "promotion_verdict": "KEPT_CHAMPION",
     "promotion_reason": "일간 시그널 업데이트 모드 (기존 검증 Champion 유지)",
     "oos_split_date": "2022-02-23",
@@ -358,7 +358,7 @@
   },
   "SOXL4_L": {
     "version": 1,
-    "updated_at": "2026-12-25T13:59:19.727744+00:00",
+    "updated_at": "2026-12-25T14:03:10.249521+00:00",
     "promotion_verdict": "KEPT_CHAMPION",
     "promotion_reason": "일간 시그널 업데이트 모드 (기존 검증 Champion 유지)",
     "oos_split_date": "2022-02-23",
@@ -477,7 +477,7 @@
   },
   "SMH3_L": {
     "version": 1,
-    "updated_at": "2026-12-25T13:59:19.727744+00:00",
+    "updated_at": "2026-12-25T14:03:10.249521+00:00",
     "promotion_verdict": "KEPT_CHAMPION",
     "promotion_reason": "일간 시그널 업데이트 모드 (기존 검증 Champion 유지)",
     "oos_split_date": "2022-02-23",
