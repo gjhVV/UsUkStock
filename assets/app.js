@@ -46,6 +46,10 @@ const GENOME_LABELS = {
   fast_trim_to: "단기과열 축소 목표비중",
   fg_fear_th: "극단공포 반등 임계 (F&G)",
   fg_fear_floor: "극단공포 최소 비중",
+  chop14_th: "횡보장 CHOP(14) 임계",
+  chop14_dampen: "횡보장 CHOP 감속배수",
+  adx14_th: "추세강도 ADX(14) 임계",
+  adx14_boost: "강추세 ADX·DI+ 보너스",
 };
 
 const REGIME_KR = {

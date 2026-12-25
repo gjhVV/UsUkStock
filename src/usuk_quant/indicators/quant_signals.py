@@ -255,6 +255,25 @@ def compute_underlying_indicators(u_df: pd.DataFrame, prefix: str = "u_") -> pd.
     rsi14 = _wilder_rsi(c, 14)
     atr14_pct = _atr_pct(h, l, c, 14)
 
+    # Causal TradingView Choppiness Index (14D) & Wilder ADX/DI+/DI- (14D)
+    sh = pd.Series(h, index=df.index)
+    sl = pd.Series(l, index=df.index)
+    prev_c = sc.shift(1).bfill()
+    tr = np.maximum(sh - sl, np.maximum((sh - prev_c).abs(), (sl - prev_c).abs()))
+    tr_sum14 = tr.rolling(14, min_periods=5).sum()
+    hl_rng14 = (sh.rolling(14, min_periods=5).max() - sl.rolling(14, min_periods=5).min()).clip(lower=1e-9)
+    chop14 = (100.0 * np.log10((tr_sum14 / hl_rng14).clip(lower=1.0)) / math.log10(14.0)).fillna(50.0).clip(0.0, 100.0)
+
+    up_move = sh.diff().fillna(0.0)
+    down_move = (-sl.diff()).fillna(0.0)
+    plus_dm = pd.Series(np.where((up_move > down_move) & (up_move > 0.0), up_move, 0.0), index=df.index)
+    minus_dm = pd.Series(np.where((down_move > up_move) & (down_move > 0.0), down_move, 0.0), index=df.index)
+    atr14_raw = tr.ewm(alpha=1.0 / 14.0, adjust=False, min_periods=1).mean().clip(lower=1e-9)
+    pdi14 = (100.0 * plus_dm.ewm(alpha=1.0 / 14.0, adjust=False).mean() / atr14_raw).fillna(0.0).clip(0.0, 100.0)
+    mdi14 = (100.0 * minus_dm.ewm(alpha=1.0 / 14.0, adjust=False).mean() / atr14_raw).fillna(0.0).clip(0.0, 100.0)
+    dx14 = (100.0 * (pdi14 - mdi14).abs() / (pdi14 + mdi14).clip(lower=1e-9)).fillna(0.0)
+    adx14 = dx14.ewm(alpha=1.0 / 14.0, adjust=False).mean().fillna(20.0).clip(0.0, 100.0)
+
     out = pd.DataFrame(
         {
             f"{prefix}close": c,
@@ -289,6 +308,10 @@ def compute_underlying_indicators(u_df: pd.DataFrame, prefix: str = "u_") -> pd.
             f"{prefix}rsi5": rsi5,
             f"{prefix}rsi14": rsi14,
             f"{prefix}atr14_pct": atr14_pct,
+            f"{prefix}chop14": chop14,
+            f"{prefix}adx14": adx14,
+            f"{prefix}pdi14": pdi14,
+            f"{prefix}mdi14": mdi14,
         },
         index=df.index,
     )

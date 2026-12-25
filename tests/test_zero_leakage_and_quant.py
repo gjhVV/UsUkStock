@@ -270,3 +270,38 @@ def test_causal_fear_greed_and_fear_boost():
     w, tags, _, _ = generate_artistic_weights(feat, g, leverage=3.0)
     assert w[-1] >= 0.50
     assert tags[-1] == "FEAR_SNIPER_BUY"
+
+
+def test_chop14_and_adx14_strategy_layers():
+    """CHOP14 and ADX14/DI indicators are bounded, backward-compatible, and adjust weights causally."""
+    raw = _make_mock_universe(periods=320)
+    asset = ASSET_BY_KEY["TQQQ"]
+    feat = build_asset_feature_frame(asset, raw["TQQQ"], raw)
+
+    assert np.all((feat["u_chop14"] >= 0.0) & (feat["u_chop14"] <= 100.0))
+    assert np.all((feat["u_adx14"] >= 0.0) & (feat["u_adx14"] <= 100.0))
+
+    # Force a clean bull bar with moderate vol (target ~0.75) to test dampen & boost cleanly
+    feat.iloc[-1, feat.columns.get_loc("u_dist_sma200_pct")] = 10.0
+    feat.iloc[-1, feat.columns.get_loc("u_vol20_ann")] = 40.0
+    feat.iloc[-1, feat.columns.get_loc("vix_level")] = 16.0
+    feat.iloc[-1, feat.columns.get_loc("vix_term_ratio")] = 0.90
+    feat.iloc[-1, feat.columns.get_loc("u_wavelet_ratio")] = 1.0
+    feat.iloc[-1, feat.columns.get_loc("u_kalman_slope5_pct")] = 0.0
+    feat.iloc[-1, feat.columns.get_loc("u_price_z20")] = 0.5
+    feat.iloc[-1, feat.columns.get_loc("u_rsi14")] = 55.0
+    feat.iloc[-1, feat.columns.get_loc("u_chop14")] = 68.0
+    feat.iloc[-1, feat.columns.get_loc("u_adx14")] = 32.0
+    feat.iloc[-1, feat.columns.get_loc("u_pdi14")] = 35.0
+    feat.iloc[-1, feat.columns.get_loc("u_mdi14")] = 12.0
+
+    g_neutral = StrategyGenome(vol_target_ann=30.0, vol_scale_power=1.0, min_rebalance_delta=0.10, chop14_dampen=1.0, adx14_boost=0.0)
+    g_chop = StrategyGenome(vol_target_ann=30.0, vol_scale_power=1.0, min_rebalance_delta=0.10, chop14_th=61.8, chop14_dampen=0.75, adx14_boost=0.0)
+    g_adx = StrategyGenome(vol_target_ann=30.0, vol_scale_power=1.0, min_rebalance_delta=0.10, chop14_dampen=1.0, adx14_th=25.0, adx14_boost=0.20)
+
+    w_neu, _, _, _ = generate_artistic_weights(feat, g_neutral, leverage=3.0)
+    w_chp, _, _, _ = generate_artistic_weights(feat, g_chop, leverage=3.0)
+    w_adx, _, _, _ = generate_artistic_weights(feat, g_adx, leverage=3.0)
+
+    assert w_chp[-1] < w_neu[-1]
+    assert w_adx[-1] > w_neu[-1]

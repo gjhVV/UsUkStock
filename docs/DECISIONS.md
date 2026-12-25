@@ -20,6 +20,14 @@
 - **배경**: `deepseek-harness`의 런타임 경계 검증 원칙 적용. 백테스트·진화 출력이 스냅샷 계약을 깨뜨리면 대시보드 JSON 저장 전에 즉시 차단해야 함.
 - **결정**: `run_full_pipeline`이 `dashboard_snapshot.json`을 디스크에 쓰기 직전 `validate_snapshot_invariants()`를 호출해 스키마·유한수·비중 범위·알파 계약을 검증([`pipeline.py`](../src/usuk_quant/pipeline.py)).
 
+### 4. 자체 무누수 공포탐욕 극단반등 부스트 (`C_FEAR_BOOST`, `HYG/IEF/TLT`)
+- **배경**: CNN 원본 API는 봇 차단(418) 및 1년치 제한이 있어 `SPY/SMA125`, `VIX/SMA50(역)`, `HYG/IEF 20D`, `SPY/TLT 20D` 4종 252일 롤링 퍼센타일 복합지수(`fear_greed_score`, 0~100)를 구축.
+- **결정**: 5종목 아블레이션 결과 `FG <= 15` + `RSI2 <= 15` + `VIX 고점대비 <= -1.5%` 동시 충족 시 최소 비중(`fg_fear_floor`)을 확보하는 `C_FEAR_BOOST`가 5/5 전 종목 실상장 CAGR(+0.3%p~+6.3%p) 및 OOS Calmar(`0.527 -> 0.570`)를 개선해 채택([`quant_signals.py`](../src/usuk_quant/indicators/quant_signals.py), [`genome.py`](../src/usuk_quant/engine/genome.py)).
+
+### 5. 트레이딩뷰 `CHOP(14)` 횡보 감속 + `ADX(14)/DI` 추세 가속
+- **배경**: 3x~5x 레버리지 ETF는 방향성 없는 박스권 횡보에서 일일 변동성 감가(Volatility Drag)가 극대화되고, 강한 추세장에서 양의 복리(Positive Compounding)가 극대화됨.
+- **결정**: 5종목 아블레이션 결과 `CHOP14 >= 61.8` 횡보 감속(`×0.78`) + `ADX14 >= 25 & DI+ > DI-` 추세 가속(`+15%`) 조합이 OOS CAGR(`+35.4% -> +37.3%`), OOS Calmar(`0.549 -> 0.568`), 실상장 승률(`61.1% -> 66.5%`)을 동시 개선해 유전 진화 파라미터(`chop14_th`, `chop14_dampen`, `adx14_th`, `adx14_boost`)로 정식 통합([`quant_signals.py`](../src/usuk_quant/indicators/quant_signals.py), [`genome.py`](../src/usuk_quant/engine/genome.py)). 기존 Champion 하위호환을 위해 중립 기본값(`chop14_dampen=1.0`, `adx14_boost=0.0`) 유지.
+
 ---
 
 ## Rejected (실험 후 폐기 — 재시도 금지)
@@ -35,9 +43,17 @@
 - **실패 이유**: 일일 리셋 인버스 ETF의 구조적 음의 드리프트 + 강세장 중간 급락 시 V자 반등에 양방향 휩소(체감 6배 손실) + 런던장 시차·25bp 비용 누적.
 - **재도입 조건**: 3중 거시 하락 확정 조건 + 최대 30~50% 한도의 **조건부 위기 전용 헷지**만 `docs/CODEX_TASKS.md` Milestone 2로 별도 아블레이션 검증 후 검토.
 
-### 4. 자체 무누수 공포탐욕 극단반등 부스트 (`C_FEAR_BOOST`, `HYG/IEF/TLT`)
-- **배경**: CNN 원본 API는 봇 차단(418) 및 1년치 제한이 있어 `SPY/SMA125`, `VIX/SMA50(역)`, `HYG/IEF 20D`, `SPY/TLT 20D` 4종 252일 롤링 퍼센타일 복합지수(`fear_greed_score`, 0~100)를 구축.
-- **결정**: 5종목 아블레이션 결과 `FG <= 15` + `RSI2 <= 15` + `VIX 고점대비 <= -1.5%` 동시 충족 시 최소 비중(`fg_fear_floor`)을 확보하는 `C_FEAR_BOOST`가 5/5 전 종목 실상장 CAGR(+0.3%p~+6.3%p) 및 OOS Calmar(`0.527 -> 0.570`)를 개선해 채택([`quant_signals.py`](../src/usuk_quant/indicators/quant_signals.py), [`genome.py`](../src/usuk_quant/engine/genome.py)).
-
 ### 4. 공포탐욕 단독 전략(`E_FG_ONLY`) & 크레딧 브레이크(`A_CREDIT_BRAKE`)
 - **실패 이유**: 16년 아블레이션 결과 `E_FG_ONLY`는 CAGR `+19.6%`(vs 기존 `+44.0%`), MDD `-82.7%`로 대폭 열위. `A_CREDIT_BRAKE`(`HYG/IEF` 하락 시 0.65x 감속)는 MDD를 소폭 줄이나 OOS CAGR(`+30.4% vs +34.1%`) 및 Calmar(`0.494 vs 0.527`)를 훼손해 폐기.
+
+### 5. 탈락한 와치독·트레이딩뷰 지표 9종 (16년 + 30% OOS 아블레이션 기각)
+기존 엔진(칼만·웨이블릿·스퀴즈·Box2·RSI2 스나이퍼) 위에 단독 오버레이 검증 결과, 9종 모두 5종목 평균 OOS Calmar(`0.549`) 및 OOS CAGR(`+35.4%`) 대비 열위로 기각:
+1. **와치독 `noise(20)` 캔들 노이즈 감속**: OOS CAGR `+32.9%`, OOS Calmar `0.509` (웨이블릿과 중복, 상승장 추세 비중 과감속)
+2. **와치독 `7_스토캐스틱 역추세` (`stc_slowk`)**: OOS CAGR `+30.0%`, OOS Calmar `0.454` (하락장 낙폭과대 조기 진입으로 MDD 악화)
+3. **와치독 `HMA(55)` (Hull Suite) 가속**: OOS CAGR `+32.8%`, OOS Calmar `0.504` (칼만 필터와 기능 중복, 휩소 증가)
+4. **와치독 `vacc_vel / vacc_acc` 속도·가속도**: OOS CAGR `+32.9%`, OOS Calmar `0.510` (단기 노이즈 반응으로 비용·변동성 증가)
+5. **와치독 `3_돈치안채널 돌파` (20일 고가 돌파)**: OOS CAGR `+34.1%`, OOS Calmar `0.527` (Box2 돌파와 중복, 고점 추격)
+6. **와치독 `4_변동성압축돌파` (`stdev` 축소→확대)**: OOS CAGR `+34.5%`, OOS Calmar `0.533` (TTM 스퀴즈와 중복)
+7. **트레이딩뷰 `SuperTrend(10,3)` 하락 감속**: OOS CAGR `+30.9%`, OOS Calmar `0.509` (MDD 소폭 감소 대비 CAGR `-6.8%p` 과다 손실)
+8. **트레이딩뷰 `CMF(20) > +0.08` 자금유입 가속**: OOS CAGR `+34.4%`, OOS Calmar `0.532` (일봉 ETF 거래량 노이즈로 OOS Calmar 하락)
+9. **트레이딩뷰 `CMF(20) < -0.10` 자금이탈 감속**: OOS CAGR `+30.0%`, OOS Calmar `0.464` (강세장 눌림목 조기 축소)

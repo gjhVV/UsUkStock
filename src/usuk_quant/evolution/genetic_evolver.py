@@ -253,6 +253,10 @@ def _archetype_seeds(leverage: float) -> List[StrategyGenome]:
         fast_trim_to=0.68,
         fg_fear_th=15.0,
         fg_fear_floor=0.50,
+        chop14_th=61.8,
+        chop14_dampen=0.78,
+        adx14_th=25.0,
+        adx14_boost=0.15,
     )
     return [base, s_trend, s_agile, s_def, s_comp, s_watchdog, s_composer]
 
@@ -288,6 +292,10 @@ _GENE_SCALES = {
     "fast_trim_to": 0.12,
     "fg_fear_th": 3.5,
     "fg_fear_floor": 0.15,
+    "chop14_th": 3.0,
+    "chop14_dampen": 0.10,
+    "adx14_th": 3.0,
+    "adx14_boost": 0.06,
 }
 
 
@@ -432,12 +440,19 @@ def evolve_asset_strategy(
         (warmup + 2 * f_step, is_end),
     ]
 
-    # Seed initial population with incumbent champion + diverse archetypes + mutations
+    # Seed initial population with incumbent champion + CHOP14/ADX hybrid + diverse archetypes + mutations
     seeds = _archetype_seeds(asset.leverage)
     baseline_champ = incumbent.clipped() if incumbent is not None else seeds[0]
-    pop: List[StrategyGenome] = [baseline_champ] + seeds
+    champ_chop_adx = StrategyGenome.from_dict({
+        **baseline_champ.to_dict(),
+        "chop14_th": 61.8,
+        "chop14_dampen": 0.78,
+        "adx14_th": 25.0,
+        "adx14_boost": 0.15,
+    })
+    pop: List[StrategyGenome] = [baseline_champ, champ_chop_adx] + seeds
     while len(pop) < population_size:
-        parent = pop[int(rng.integers(0, len(seeds) + 1))]
+        parent = pop[int(rng.integers(0, len(seeds) + 2))]
         pop.append(_mutate(parent, rng, rate=0.45, sigma_mult=1.2))
     pop = pop[:population_size]
 

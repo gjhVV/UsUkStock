@@ -67,6 +67,10 @@ class StrategyGenome:
     fast_trim_to: float = 1.00         # Partial profit lock cap on fast RSI(5) overheat (0.55..1.00)
     fg_fear_th: float = 15.0           # Causal Fear & Greed extreme-fear threshold (8..25)
     fg_fear_floor: float = 0.00        # Minimum rebound weight when extreme fear + RSI2<=15 + VIX off-peak (0.0..0.65)
+    chop14_th: float = 61.8            # TradingView Choppiness Index (14D) sideways threshold (55..70)
+    chop14_dampen: float = 1.00        # Exposure multiplier in high-CHOP sideways chop (0.55..1.00)
+    adx14_th: float = 25.0             # TradingView ADX(14) strong-trend threshold (18..35)
+    adx14_boost: float = 0.00          # Bonus exposure when ADX>=th & DI+ > DI- (0.00..0.25)
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -111,6 +115,10 @@ class StrategyGenome:
             fast_trim_to=float(np.clip(self.fast_trim_to, 0.55, 1.00)),
             fg_fear_th=float(np.clip(self.fg_fear_th, 8.0, 25.0)),
             fg_fear_floor=float(np.clip(self.fg_fear_floor, 0.0, 0.65)),
+            chop14_th=float(np.clip(self.chop14_th, 55.0, 70.0)),
+            chop14_dampen=float(np.clip(self.chop14_dampen, 0.55, 1.00)),
+            adx14_th=float(np.clip(self.adx14_th, 18.0, 35.0)),
+            adx14_boost=float(np.clip(self.adx14_boost, 0.0, 0.25)),
         )
 
 
@@ -257,6 +265,10 @@ def generate_artistic_weights(
     macd_hist = feat["u_macd_hist_pct"].to_numpy(dtype=float) if "u_macd_hist_pct" in feat.columns else np.zeros(n, dtype=float)
     tnx_chg20 = feat["tnx_chg20_bp"].to_numpy(dtype=float) if "tnx_chg20_bp" in feat.columns else np.zeros(n, dtype=float)
     fg_arr = feat["fear_greed_score"].to_numpy(dtype=float) if "fear_greed_score" in feat.columns else np.full(n, 50.0, dtype=float)
+    chop14_arr = feat["u_chop14"].to_numpy(dtype=float) if "u_chop14" in feat.columns else np.full(n, 50.0, dtype=float)
+    adx14_arr = feat["u_adx14"].to_numpy(dtype=float) if "u_adx14" in feat.columns else np.full(n, 20.0, dtype=float)
+    pdi14_arr = feat["u_pdi14"].to_numpy(dtype=float) if "u_pdi14" in feat.columns else np.zeros(n, dtype=float)
+    mdi14_arr = feat["u_mdi14"].to_numpy(dtype=float) if "u_mdi14" in feat.columns else np.zeros(n, dtype=float)
     a_close = feat["a_close"].to_numpy(dtype=float)
     a_atr20 = feat["a_atr20_pct"].to_numpy(dtype=float)
 
@@ -303,6 +315,10 @@ def generate_artistic_weights(
     f_trim = g.fast_trim_to
     fg_th = g.fg_fear_th
     fg_floor = g.fg_fear_floor
+    chop_th = g.chop14_th
+    chop_damp = g.chop14_dampen
+    adx_th = g.adx14_th
+    adx_boost = g.adx14_boost
 
     for i in range(n):
         c = a_close[i]
@@ -317,6 +333,10 @@ def generate_artistic_weights(
         wr = wav[i]
         ks = kal_slope[i]
         fg_sc = fg_arr[i]
+        ch14 = chop14_arr[i]
+        adx14 = adx14_arr[i]
+        pdi14 = pdi14_arr[i]
+        mdi14 = mdi14_arr[i]
         sm = sqz_mom[i]
         r2 = rsi2[i]
         r5 = rsi5[i]
@@ -430,6 +450,14 @@ def generate_artistic_weights(
                         tag = "CHOP_DAMPEN"
                     reason_parts.append(f"웨이블릿 노이즈({wr:.2f}) 감속")
 
+            # TradingView Choppiness Index (14D) sideways drag shield
+            if target_w > 0.0 and chop_damp < 0.999 and ch14 >= chop_th:
+                target_w *= chop_damp
+                if not fast_mode:
+                    if tag == "TREND_HOLD":
+                        tag = "CHOP_DAMPEN"
+                    reason_parts.append(f"횡보장 CHOP14({ch14:.1f}) 감속")
+
             # Short-term realized vol expansion brake (vol10 / vol60 spike -> pre-emptive drag shield)
             if target_w > 0.0 and vexp_damp < 0.999 and vr >= vexp_th:
                 target_w *= vexp_damp
@@ -460,6 +488,14 @@ def generate_artistic_weights(
                     target_w = 1.0
                 if not fast_mode:
                     reason_parts.append(f"와치독 Box2({b2:.0f}%)·MACD 돌파가속")
+
+            # TradingView ADX(14) + DI+ strong-trend compounding boost
+            if target_w > 0.0 and adx_boost > 0.001 and adx14 >= adx_th and pdi14 > mdi14:
+                target_w += adx_boost
+                if target_w > 1.0:
+                    target_w = 1.0
+                if not fast_mode:
+                    reason_parts.append(f"강추세 ADX14({adx14:.0f})·DI+ 가속")
 
             if has_ml and ml_w > 0.0 and target_w > 0.0:
                 ml_tilt = (mp - 0.50) * 2.0 * ml_w
