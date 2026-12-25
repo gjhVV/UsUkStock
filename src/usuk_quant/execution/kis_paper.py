@@ -26,21 +26,18 @@ from usuk_quant.config import DATA_DIR
 VTS_BASE_URL = "https://openapivts.koreainvestment.com:29443"
 DEFAULT_LEDGER_PATH = DATA_DIR / "kis_paper_ledger.json"
 
-# 한투 해외주식 거래소 코드 매핑 (모의투자 VTS 기준)
+# 한투 해외주식 모의투자(VTS) 전용 대상 종목 (TQQQ, SOXL만 실행)
 KIS_EXCHANGE_MAP: Dict[str, Dict[str, Any]] = {
     "TQQQ": {"excd": "NASD", "quote_excd": "NAS", "vts_supported": True},
     "SOXL": {"excd": "AMEX", "quote_excd": "AMS", "vts_supported": True},
-    "QQQ5_L": {"excd": "LSE", "quote_excd": "LSE", "vts_supported": False},
-    "SOXL4_L": {"excd": "LSE", "quote_excd": "LSE", "vts_supported": False},
-    "SMH3_L": {"excd": "LSE", "quote_excd": "LSE", "vts_supported": False},
 }
 
 
 @dataclass(frozen=True)
 class KISExecutionPolicy:
-    """한투 모의투자 주문 최적화 정책."""
+    """한투 모의투자 주문 최적화 정책 (TQQQ · SOXL 전용)."""
 
-    portfolio_mode: str = "us_core"      # "us_core" (미국 VTS 전용) | "master_us_uk" (US+UK 통합)
+    portfolio_mode: str = "us_core"      # us_core (TQQQ + SOXL)
     min_rebalance_delta: float = 0.12    # 목표 비중 변화 12% 미만이면 주문 생략(비용·휩소 절감)
     min_order_usd: float = 150.0         # 최소 주문 금액($) 미만 자투리 주문 생략
     limit_buffer_bps: float = 15.0       # 지정가 체결 버퍼(매수 +15bp, 매도 -15bp)
@@ -202,9 +199,9 @@ def build_rebalance_plan(
     target_alloc_map: Dict[str, float] = port.get("latest_allocation_pct") or {}
 
     if target_alloc_map:
-        asset_keys = [k for k in target_alloc_map if k in assets]
+        asset_keys = [k for k in target_alloc_map if k in assets and k in KIS_EXCHANGE_MAP]
     else:
-        asset_keys = list((snapshot.get("meta") or {}).get("asset_order") or [])
+        asset_keys = [k for k in ((snapshot.get("meta") or {}).get("asset_order") or []) if k in KIS_EXCHANGE_MAP]
 
     # 1. 현재 총평가액 산출
     prices: Dict[str, float] = {}

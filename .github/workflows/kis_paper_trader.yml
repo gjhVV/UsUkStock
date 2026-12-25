@@ -1,4 +1,4 @@
-name: KIS Paper Auto-Trader (US VTS + UK Shadow)
+name: KIS Paper Auto-Trader (TQQQ · SOXL)
 
 on:
   schedule:
@@ -11,13 +11,6 @@ on:
         description: "Dry-run 시뮬레이션 (true=모의원장만 기록, false=한투 VTS 모의계좌 실주문)"
         type: boolean
         default: true
-      portfolio:
-        description: "운용 포트폴리오 (us_core: 미국 TQQQ+SOXL / master_us_uk: US+UK 통합)"
-        type: choice
-        default: "us_core"
-        options:
-          - us_core
-          - master_us_uk
 
 permissions:
   contents: write

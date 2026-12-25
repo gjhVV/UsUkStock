@@ -65,24 +65,25 @@ def _mock_snapshot() -> dict:
     }
 
 
-def test_sell_first_and_us_vts_vs_uk_shadow_routing():
+def test_sell_first_and_tqqq_soxl_only_routing():
     snap = _mock_snapshot()
     # Currently holding SOXL (needs full exit) and 0 TQQQ / 0 QQQ5_L
+    # Even if master_us_uk is passed, UK assets (QQQ5_L) must NEVER be included in KIS orders
     holdings = {"SOXL": 1000}  # $40,000
     cash = 60000.0             # Total equity = $100,000
     policy = KISExecutionPolicy(portfolio_mode="master_us_uk", limit_buffer_bps=15.0)
 
     orders = build_rebalance_plan(snap, holdings, cash, policy)
-    assert len(orders) == 3
+    assert len(orders) == 2
+    assert {o.asset_key for o in orders} == {"SOXL", "TQQQ"}
     # SELL must come before BUY so cash is freed first
     assert orders[0].side == "SELL" and orders[0].asset_key == "SOXL"
     assert orders[0].channel == "KIS_VTS" and orders[0].excd == "AMEX"
     assert orders[0].limit_price < 40.0
 
-    buys = {o.asset_key: o for o in orders[1:]}
-    assert buys["TQQQ"].channel == "KIS_VTS" and buys["TQQQ"].excd == "NASD"
-    assert buys["QQQ5_L"].channel == "SHADOW_PAPER" and buys["QQQ5_L"].excd == "LSE"
-    assert buys["TQQQ"].limit_price > 50.0
+    assert orders[1].side == "BUY" and orders[1].asset_key == "TQQQ"
+    assert orders[1].channel == "KIS_VTS" and orders[1].excd == "NASD"
+    assert orders[1].limit_price > 50.0
 
 
 def test_deadband_and_gap_up_guard():

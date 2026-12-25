@@ -17,8 +17,8 @@ from usuk_quant.execution.kis_paper import KISExecutionPolicy, execute_paper_pla
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="UsUkStock KIS VTS Paper-Trading Optimizer")
-    parser.add_argument("--portfolio", choices=["us_core", "master_us_uk"], default=os.getenv("KIS_PORTFOLIO_MODE", "us_core"))
+    parser = argparse.ArgumentParser(description="UsUkStock KIS VTS Paper-Trading Optimizer (TQQQ & SOXL only)")
+    parser.add_argument("--portfolio", choices=["us_core"], default="us_core")
     parser.add_argument("--capital", type=float, default=float(os.getenv("KIS_INITIAL_CAPITAL", "100000")))
     parser.add_argument("--live-vts", action="store_true", help="Send orders to KIS VTS API when credentials exist")
     args = parser.parse_args()
