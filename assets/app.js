@@ -50,6 +50,9 @@ const GENOME_LABELS = {
   chop14_dampen: "횡보장 CHOP 감속배수",
   adx14_th: "추세강도 ADX(14) 임계",
   adx14_boost: "강추세 ADX·DI+ 보너스",
+  meta_weight: "Meta-Label 베팅조절 강도",
+  moe_calm_boost: "MoE 강세전문가 가속",
+  moe_stress_dampen: "MoE 방어전문가 감속배수",
 };
 
 const REGIME_KR = {

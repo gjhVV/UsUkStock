@@ -312,6 +312,7 @@ def compute_underlying_indicators(u_df: pd.DataFrame, prefix: str = "u_") -> pd.
             f"{prefix}adx14": adx14,
             f"{prefix}pdi14": pdi14,
             f"{prefix}mdi14": mdi14,
+            f"{prefix}di_spread": pdi14 - mdi14,
         },
         index=df.index,
     )

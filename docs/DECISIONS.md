@@ -28,6 +28,13 @@
 - **배경**: 3x~5x 레버리지 ETF는 방향성 없는 박스권 횡보에서 일일 변동성 감가(Volatility Drag)가 극대화되고, 강한 추세장에서 양의 복리(Positive Compounding)가 극대화됨.
 - **결정**: 5종목 아블레이션 결과 `CHOP14 >= 61.8` 횡보 감속(`×0.78`) + `ADX14 >= 25 & DI+ > DI-` 추세 가속(`+15%`) 조합이 OOS CAGR(`+35.4% -> +37.3%`), OOS Calmar(`0.549 -> 0.568`), 실상장 승률(`61.1% -> 66.5%`)을 동시 개선해 유전 진화 파라미터(`chop14_th`, `chop14_dampen`, `adx14_th`, `adx14_boost`)로 정식 통합([`quant_signals.py`](../src/usuk_quant/indicators/quant_signals.py), [`genome.py`](../src/usuk_quant/engine/genome.py)). 기존 Champion 하위호환을 위해 중립 기본값(`chop14_dampen=1.0`, `adx14_boost=0.0`) 유지.
 
+### 6. 4대 AI 진화 아키텍처 업그레이드 (Micro-GA · 10D Stop-Survival Meta-Labeling · 2-Expert MoE/MAP-Elites · Drift-Adaptive)
+- **결정**:
+  1. **Coordinate/Block Micro-Mutation** ([`genetic_evolver.py`](../src/usuk_quant/evolution/genetic_evolver.py)): 기존 Champion의 ~90%를 고정하고 1~2개 응집 블록만 정밀 변이하는 50% 마이크로 탐색 트랙 도입.
+  2. **10일 손절생존 Purged Walk-Forward Meta-Labeling** ([`ml_predictor.py`](../src/usuk_quant/evolution/ml_predictor.py), [`genome.py`](../src/usuk_quant/engine/genome.py)): 기존 20개 최적 ML 피처를 유지(24개 확장 시 다중공선성으로 AUC 하락 확인 후 원복)하고, 10일 엠바고 기반 단기 손절생존·변동성제어 Meta-Labeler(전 종목 OOS AUC `0.729~0.755`, 5/5 ACTIVE)로 동적 베팅 사이즈(`meta_weight`) 조절.
+  3. **국면별 2-Expert MoE + MAP-Elites 아카이브** ([`genome.py`](../src/usuk_quant/engine/genome.py), [`genetic_evolver.py`](../src/usuk_quant/evolution/genetic_evolver.py)): 강세 안정 전문가(`moe_calm_boost`)와 변동성 방어 전문가(`moe_stress_dampen`)를 ML 확률로 소프트 블렌딩하고, 세대마다 `Calm Elite × Stress Elite` 교배 수행.
+  4. **드리프트 감지 적응형 세대 확장** ([`pipeline.py`](../src/usuk_quant/pipeline.py)): 변동성/백워데이션/Brier 드리프트 감지 시 진화 세대를 자동 확장(`+4`세대). IS 폴드 가중치는 2020~2021 과적합 방지를 위해 균형 다중사이클(`0.50 full + 0.35 mean + 0.15 min`) 유지.
+
 ---
 
 ## Rejected (실험 후 폐기 — 재시도 금지)

@@ -277,3 +277,115 @@ def run_purged_walk_forward_ml(
         feature_importances=importances,
         latest_top_drivers=latest_drivers,
     )
+
+
+@dataclass
+class MetaLabelReport:
+    probs: np.ndarray                 # Strictly OOS Meta-Label bet-sizing probability [0..1]
+    oos_auc: float
+    oos_brier: float
+    oos_samples: int
+    model_status: str                 # "ACTIVE" | "SHADOW"
+    latest_prob_pct: float
+
+    def to_summary_dict(self) -> dict:
+        return {
+            "meta_oos_auc": round(self.oos_auc, 4),
+            "meta_oos_brier": round(self.oos_brier, 4),
+            "meta_oos_samples": int(self.oos_samples),
+            "meta_status": self.model_status,
+            "latest_meta_prob_pct": round(self.latest_prob_pct, 1),
+        }
+
+
+def run_purged_walk_forward_meta_ml(
+    feat: pd.DataFrame,
+    leverage: float = 3.0,
+    horizon: int = 10,
+    embargo: int = 10,
+    min_train_rows: int = 240,
+    retrain_step: int = 126,
+    max_train_window: int = 1500,
+) -> MetaLabelReport:
+    """Purged Walk-Forward Meta-Labeler (López de Prado) for dynamic bet-sizing on active signals.
+
+    Label y_meta[t] = 1 on primary candidate bars (bull trend or oversold dip) if over the next
+    `horizon` trading days the trade achieves a positive return without breaching a stop-out floor.
+    Strictly purged with `embargo = horizon` so no label window ever leaks into test bars.
+    """
+    n = len(feat)
+    feature_names = [c for c, _ in ML_FEATURE_COLS if c in feat.columns]
+    X = feat[feature_names].replace([np.inf, -np.inf], np.nan).to_numpy(dtype=float)
+
+    u_close = feat["u_close"].to_numpy(dtype=float)
+    d200 = feat["u_dist_sma200_pct"].to_numpy(dtype=float)
+    r2 = feat["u_rsi2"].to_numpy(dtype=float)
+    active_candidate = (d200 >= -2.5) | (r2 <= 18.0)
+
+    vol_ceil = 21.0 if leverage >= 4.5 else (25.0 if leverage >= 3.5 else 28.0)
+    dd_stop = -0.038 if leverage >= 4.5 else (-0.045 if leverage >= 3.5 else -0.052)
+    y = np.full(n, np.nan, dtype=float)
+    for i in range(0, n - horizon):
+        if not active_candidate[i] or u_close[i] <= 0.0:
+            continue
+        seg = u_close[i:i + horizon + 1]
+        lr = np.diff(np.log(np.maximum(1e-9, seg)))
+        v10 = float(np.std(lr, ddof=0) * np.sqrt(252.0) * 100.0)
+        fwd_min = (float(np.min(seg[1:])) / u_close[i]) - 1.0
+        y[i] = 1.0 if (fwd_min > dd_stop and v10 <= vol_ceil) else 0.0
+
+    oos_probs = np.full(n, 0.5, dtype=float)
+    oos_mask = np.zeros(n, dtype=bool)
+    warmup = min(210, max(60, n // 6))
+    first_pred_start = warmup + min_train_rows + embargo
+
+    def _fit_meta(X_tr: np.ndarray, y_tr: np.ndarray, X_te: np.ndarray) -> np.ndarray:
+        m1 = Pipeline([("imp", SimpleImputer(strategy="median")), ("sc", RobustScaler()), ("clf", _make_logistic(alpha_val=6.0))])
+        m2 = Pipeline([("imp", SimpleImputer(strategy="median")), ("clf", ExtraTreesClassifier(n_estimators=60, max_depth=4, min_samples_leaf=14, random_state=42, n_jobs=1))])
+        m1.fit(X_tr, y_tr)
+        m2.fit(X_tr, y_tr)
+        return np.clip(0.55 * m1.predict_proba(X_te)[:, 1] + 0.45 * m2.predict_proba(X_te)[:, 1], 0.05, 0.95)
+
+    if first_pred_start < n:
+        for test_start in range(first_pred_start, n, retrain_step):
+            test_end = min(n, test_start + retrain_step)
+            train_end = test_start - embargo
+            train_start = max(warmup, train_end - max_train_window)
+            X_tr = X[train_start:train_end]
+            y_tr = y[train_start:train_end]
+            valid_tr = np.isfinite(y_tr)
+            X_tr = X_tr[valid_tr]
+            y_tr = y_tr[valid_tr].astype(int)
+            if len(y_tr) < 100 or len(np.unique(y_tr)) < 2:
+                continue
+            oos_probs[test_start:test_end] = _fit_meta(X_tr, y_tr, X[test_start:test_end])
+            oos_mask[test_start:test_end] = True
+
+    eval_mask = oos_mask & np.isfinite(y)
+    oos_samples = int(np.sum(eval_mask))
+    if oos_samples >= 40 and len(np.unique(y[eval_mask])) >= 2:
+        oos_auc = float(roc_auc_score(y[eval_mask].astype(int), oos_probs[eval_mask]))
+        oos_brier = float(brier_score_loss(y[eval_mask].astype(int), oos_probs[eval_mask]))
+    else:
+        oos_auc = 0.50
+        oos_brier = 0.25
+
+    max_brier = float(EVOLUTION_POLICY["ml_max_brier_score"])
+    if oos_samples >= 60 and oos_brier <= max_brier and oos_auc >= 0.515:
+        status = "ACTIVE"
+        matured = np.isfinite(y)
+        matured[:warmup] = False
+        if int(np.sum(matured)) >= 100 and len(np.unique(y[matured])) >= 2:
+            oos_probs[-1] = float(_fit_meta(X[matured], y[matured].astype(int), X[-1:])[0])
+    else:
+        status = "SHADOW"
+        oos_probs = np.full(n, 0.5, dtype=float)
+
+    return MetaLabelReport(
+        probs=oos_probs,
+        oos_auc=oos_auc,
+        oos_brier=oos_brier,
+        oos_samples=oos_samples,
+        model_status=status,
+        latest_prob_pct=float(oos_probs[-1] * 100.0),
+    )

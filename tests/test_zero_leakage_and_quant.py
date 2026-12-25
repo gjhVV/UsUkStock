@@ -305,3 +305,46 @@ def test_chop14_and_adx14_strategy_layers():
 
     assert w_chp[-1] < w_neu[-1]
     assert w_adx[-1] > w_neu[-1]
+
+
+def test_four_ai_evolution_strategies():
+    """Verify Micro-Mutation, Purged Meta-Labeling, 2-Expert MoE, and Drift Detector invariants."""
+    from usuk_quant.evolution.genetic_evolver import _micro_mutate
+    from usuk_quant.evolution.ml_predictor import run_purged_walk_forward_meta_ml
+    from usuk_quant.pipeline import detect_regime_drift
+
+    raw = _make_mock_universe(periods=720)
+    asset = ASSET_BY_KEY["TQQQ"]
+    feat = build_asset_feature_frame(asset, raw["TQQQ"], raw)
+
+    # 1. Micro-Mutation mutates only a small subset of genes (preserving >= 75% of genome)
+    g0 = default_genome_for_leverage(3.0)
+    g1 = _micro_mutate(g0, np.random.default_rng(7), sigma_mult=1.0)
+    d0, d1 = g0.to_dict(), g1.to_dict()
+    changed = [k for k in d0 if d0[k] != d1[k]]
+    assert 1 <= len(changed) <= 6
+
+    # 2. Purged Walk-Forward Meta-Labeler produces bounded probabilities
+    meta_rep = run_purged_walk_forward_meta_ml(feat, leverage=3.0, min_train_rows=180, retrain_step=120)
+    assert len(meta_rep.probs) == len(feat)
+    assert np.all((meta_rep.probs >= 0.0) & (meta_rep.probs <= 1.0))
+    assert meta_rep.model_status in ("ACTIVE", "SHADOW")
+
+    # 3. 2-Expert MoE + Meta-Labeling bet-sizing adjust weights cleanly without breaking [0, 1]
+    ml_probs = np.full(len(feat), 0.72)
+    meta_hi = np.full(len(feat), 0.80)
+    meta_lo = np.full(len(feat), 0.20)
+    g_meta = StrategyGenome(vol_target_ann=35.0, meta_weight=0.35, moe_calm_boost=0.15, moe_stress_dampen=0.80)
+    w_hi, _, _, _ = generate_artistic_weights(feat, g_meta, ml_probs=ml_probs, meta_probs=meta_hi, leverage=3.0)
+    w_lo, _, _, _ = generate_artistic_weights(feat, g_meta, ml_probs=ml_probs, meta_probs=meta_lo, leverage=3.0)
+    assert np.all((w_hi >= 0.0) & (w_hi <= 1.0))
+    assert np.all((w_lo >= 0.0) & (w_lo <= 1.0))
+    assert float(np.mean(w_hi)) >= float(np.mean(w_lo))
+
+    # 4. Drift detector flags high-volatility regime shift and boosts evolution budget
+    feat_drift = feat.copy()
+    feat_drift.iloc[-1, feat_drift.columns.get_loc("u_vol_ratio_10_60")] = 1.90
+    feat_drift.iloc[-1, feat_drift.columns.get_loc("vix_term_ratio")] = 1.08
+    drift_info = detect_regime_drift(feat_drift, oos_brier=0.22, base_generations=10)
+    assert drift_info["drift_alert"] is True
+    assert drift_info["adaptive_generations"] > 10

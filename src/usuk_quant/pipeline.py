@@ -26,7 +26,12 @@ from usuk_quant.evolution.genetic_evolver import (
     update_champion_registry,
 )
 from usuk_quant.evolution.ledger import record_daily_signals, record_evolution_run
-from usuk_quant.evolution.ml_predictor import WalkForwardMLReport, run_purged_walk_forward_ml
+from usuk_quant.evolution.ml_predictor import (
+    MetaLabelReport,
+    WalkForwardMLReport,
+    run_purged_walk_forward_meta_ml,
+    run_purged_walk_forward_ml,
+)
 from usuk_quant.indicators.quant_signals import build_asset_feature_frame, compute_macro_indicators
 
 DASHBOARD_SNAPSHOT_PATH = DATA_DIR / "dashboard_snapshot.json"
@@ -173,6 +178,33 @@ def _build_live_signal(
     }
 
 
+def detect_regime_drift(
+    feat: pd.DataFrame,
+    oos_brier: float,
+    base_generations: int = EVOLUTION_POLICY["ga_generations"],
+) -> Dict[str, Any]:
+    """Strategy 4: Detect volatility/term-structure regime shift or ML Brier drift."""
+    last = feat.iloc[-1]
+    vol_ratio = float(last.get("u_vol_ratio_10_60", 1.0))
+    vix_term = float(last.get("vix_term_ratio", 0.95))
+    reasons: List[str] = []
+    if vol_ratio >= 1.55:
+        reasons.append(f"단기변동성 팽창({vol_ratio:.2f}x)")
+    if vix_term >= 1.03:
+        reasons.append(f"VIX 백워데이션({vix_term:.2f})")
+    if oos_brier >= 0.242:
+        reasons.append(f"ML Brier 드리프트({oos_brier:.3f})")
+
+    drift_alert = len(reasons) > 0
+    adaptive_gens = min(16, int(base_generations) + 4) if drift_alert else int(base_generations)
+    return {
+        "drift_alert": drift_alert,
+        "status": "DRIFT_ALERT" if drift_alert else "NORMAL",
+        "reasons": reasons,
+        "adaptive_generations": adaptive_gens,
+    }
+
+
 def run_full_pipeline(
     evolve: bool = True,
     force_refresh: bool = False,
@@ -190,6 +222,8 @@ def run_full_pipeline(
     registry = load_champions(champions_path)
     features_by_key: Dict[str, pd.DataFrame] = {}
     ml_by_key: Dict[str, WalkForwardMLReport] = {}
+    meta_by_key: Dict[str, MetaLabelReport] = {}
+    drift_by_key: Dict[str, Dict[str, Any]] = {}
     outcomes_by_key: Dict[str, EvolutionOutcome] = {}
     extended_results: Dict[str, BacktestResult] = {}
     actual_results: Dict[str, BacktestResult] = {}
@@ -202,10 +236,18 @@ def run_full_pipeline(
         feat = build_asset_feature_frame(asset, ext_df, raw_data, macro_df=macro_df)
         features_by_key[asset.key] = feat
 
-        # 1. Purged Walk-Forward Calibrated 3-Model ML Ensemble
+        # 1. Purged Walk-Forward Calibrated 3-Model ML Ensemble (24 features) + Meta-Labeler
         ml_report = run_purged_walk_forward_ml(feat, leverage=asset.leverage)
         ml_by_key[asset.key] = ml_report
         ml_probs = ml_report.probs if ml_report.model_status == "ACTIVE" else None
+
+        meta_report = run_purged_walk_forward_meta_ml(feat, leverage=asset.leverage)
+        meta_by_key[asset.key] = meta_report
+        meta_probs = meta_report.probs if meta_report.model_status == "ACTIVE" else None
+
+        drift_info = detect_regime_drift(feat, oos_brier=ml_report.oos_brier, base_generations=generations)
+        drift_by_key[asset.key] = drift_info
+        eff_gens = drift_info["adaptive_generations"]
 
         # 2. Load incumbent Champion genome (if any)
         inc_entry = registry.get(asset.key)
@@ -217,9 +259,10 @@ def run_full_pipeline(
                 feat=feat,
                 asset=asset,
                 ml_probs=ml_probs,
+                meta_probs=meta_probs,
                 incumbent=incumbent,
                 population_size=population_size,
-                generations=generations,
+                generations=eff_gens,
                 seed=seed,
             )
             outcomes_by_key[asset.key] = outcome
@@ -231,7 +274,7 @@ def run_full_pipeline(
             warmup = min(210, max(40, n // 8))
             oos_start = max(warmup + 250, n - max(120, int(round((n - warmup) * EVOLUTION_POLICY["wf_oos_ratio"]))))
             oos_start = min(oos_start, n - 60)
-            oos_res = run_backtest(feat, asset, active_genome, ml_probs=ml_probs, start_idx=oos_start, end_idx=n)
+            oos_res = run_backtest(feat, asset, active_genome, ml_probs=ml_probs, meta_probs=meta_probs, start_idx=oos_start, end_idx=n)
             m = oos_res.metrics
             saved_curve = (inc_entry or {}).get("generation_curve") or []
             outcome = EvolutionOutcome(
@@ -262,6 +305,7 @@ def run_full_pipeline(
             asset=asset,
             genome=active_genome,
             ml_probs=ml_probs,
+            meta_probs=meta_probs,
             start_idx=warmup_idx,
             end_idx=len(feat),
             use_cash_yield=True,
@@ -278,6 +322,7 @@ def run_full_pipeline(
             asset=asset,
             genome=active_genome,
             ml_probs=ml_probs,
+            meta_probs=meta_probs,
             start_idx=actual_start_idx,
             end_idx=len(feat),
             use_cash_yield=True,
@@ -289,13 +334,14 @@ def run_full_pipeline(
         live_sig = _build_live_signal(asset, feat, ext_res, ml_report)
         today_signals.append(live_sig)
 
+        ml_summary = {**ml_report.to_summary_dict(), **meta_report.to_summary_dict(), "drift": drift_info}
         assets_payload[asset.key] = {
             "spec": asset.to_dict(),
             "synthetic_calibration": calib_map[asset.key].to_dict(),
             "live_signal": live_sig,
             "actual_backtest": _serialize_backtest(act_res, feat.iloc[actual_start_idx:]),
             "extended_backtest": _serialize_backtest(ext_res, feat.iloc[warmup_idx:]),
-            "ml_report": ml_report.to_summary_dict(),
+            "ml_report": ml_summary,
             "evolution": outcome.to_dict(),
         }
 
@@ -377,6 +423,8 @@ def run_full_pipeline(
             "pipeline_health": {
                 "all_assets_ok": len(assets_payload) == len(TARGET_ASSETS),
                 "active_ml_count": sum(1 for r in ml_by_key.values() if r.model_status == "ACTIVE"),
+                "meta_ml_active_count": sum(1 for r in meta_by_key.values() if r.model_status == "ACTIVE"),
+                "drift_alert_count": sum(1 for d in drift_by_key.values() if d.get("drift_alert")),
                 "avg_ml_auc": round(float(np.mean([r.oos_auc for r in ml_by_key.values()])), 3),
                 "validated_at": datetime.now(timezone.utc).isoformat(),
             },

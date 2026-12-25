@@ -71,6 +71,9 @@ class StrategyGenome:
     chop14_dampen: float = 1.00        # Exposure multiplier in high-CHOP sideways chop (0.55..1.00)
     adx14_th: float = 25.0             # TradingView ADX(14) strong-trend threshold (18..35)
     adx14_boost: float = 0.00          # Bonus exposure when ADX>=th & DI+ > DI- (0.00..0.25)
+    meta_weight: float = 0.00          # Meta-Labeling bet-sizing strength (0.00..0.50; 0=neutral)
+    moe_calm_boost: float = 0.00       # 2-Expert MoE Expert-A calm-bull compounding boost (0.00..0.25)
+    moe_stress_dampen: float = 1.00    # 2-Expert MoE Expert-B volatile/transition haircut (0.60..1.00)
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -119,6 +122,9 @@ class StrategyGenome:
             chop14_dampen=float(np.clip(self.chop14_dampen, 0.55, 1.00)),
             adx14_th=float(np.clip(self.adx14_th, 18.0, 35.0)),
             adx14_boost=float(np.clip(self.adx14_boost, 0.0, 0.25)),
+            meta_weight=float(np.clip(self.meta_weight, 0.0, 0.50)),
+            moe_calm_boost=float(np.clip(self.moe_calm_boost, 0.0, 0.25)),
+            moe_stress_dampen=float(np.clip(self.moe_stress_dampen, 0.60, 1.00)),
         )
 
 
@@ -226,6 +232,7 @@ def generate_artistic_weights(
     feat: pd.DataFrame,
     genome: StrategyGenome,
     ml_probs: Optional[np.ndarray] = None,
+    meta_probs: Optional[np.ndarray] = None,
     leverage: float = 3.0,
     stoploss_guard_lookback: int = 18,
     stoploss_guard_max_stops: int = 2,
@@ -274,6 +281,8 @@ def generate_artistic_weights(
 
     has_ml = ml_probs is not None and len(ml_probs) == n
     probs = np.asarray(ml_probs, dtype=float) if has_ml else None
+    has_meta = meta_probs is not None and len(meta_probs) == n
+    m_probs = np.asarray(meta_probs, dtype=float) if has_meta else None
 
     in_bull_trend = False
     dip_mode = False
@@ -319,6 +328,9 @@ def generate_artistic_weights(
     chop_damp = g.chop14_dampen
     adx_th = g.adx14_th
     adx_boost = g.adx14_boost
+    meta_w = g.meta_weight
+    moe_calm = g.moe_calm_boost
+    moe_stress = g.moe_stress_dampen
 
     for i in range(n):
         c = a_close[i]
@@ -348,6 +360,7 @@ def generate_artistic_weights(
         tx = tnx_chg20[i]
         atr_p = a_atr20[i]
         mp = probs[i] if (has_ml and probs is not None) else 0.5
+        mtp = m_probs[i] if (has_meta and m_probs is not None) else 0.5
 
         # 1. Hysteresis Macro Trend state
         if not in_bull_trend:
@@ -509,6 +522,36 @@ def generate_artistic_weights(
                         reason_parts.append(f"AI안전국면({mp*100:.0f}%) 상향")
                     elif ml_tilt <= -0.04:
                         reason_parts.append(f"AI위험경보({mp*100:.0f}%) 방어축소")
+
+            # Strategy 3: 2-Expert Mixture-of-Experts (Expert A: Calm Bull Compounder vs Expert B: Stress Defender)
+            if target_w > 0.0 and (moe_calm > 0.001 or moe_stress < 0.999):
+                g_calm = (mp - 0.45) / 0.25
+                if g_calm < 0.0:
+                    g_calm = 0.0
+                elif g_calm > 1.0:
+                    g_calm = 1.0
+                if moe_calm > 0.001 and v20 <= vol_target and vt < 0.98 and ch14 < 56.0:
+                    target_w = min(1.0, target_w + moe_calm * g_calm)
+                    if not fast_mode and moe_calm * g_calm >= 0.03:
+                        reason_parts.append("MoE 강세전문가 가속")
+                elif moe_stress < 0.999 and (v20 > vol_target or ch14 >= 58.0 or vt >= 0.99):
+                    stress_mult = 1.0 - (1.0 - moe_stress) * (1.0 - g_calm)
+                    target_w *= stress_mult
+                    if not fast_mode and stress_mult <= 0.94:
+                        reason_parts.append("MoE 방어전문가 감속")
+
+            # Strategy 2: López de Prado Meta-Labeling dynamic bet-sizing
+            if has_meta and meta_w > 0.001 and target_w > 0.0:
+                meta_mult = 1.0 + (mtp - 0.50) * 2.0 * meta_w
+                if meta_mult < 0.40:
+                    meta_mult = 0.40
+                elif meta_mult > 1.15:
+                    meta_mult = 1.15
+                target_w *= meta_mult
+                if target_w > 1.0:
+                    target_w = 1.0
+                if not fast_mode and abs(meta_mult - 1.0) >= 0.05:
+                    reason_parts.append(f"Meta-Label({mtp*100:.0f}%) 베팅조절")
 
             if target_w > euph_trim and zv >= euph_z and r14 >= euph_r14:
                 target_w = euph_trim

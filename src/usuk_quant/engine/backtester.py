@@ -222,6 +222,7 @@ def run_backtest(
     asset: AssetSpec,
     genome: StrategyGenome,
     ml_probs: Optional[np.ndarray] = None,
+    meta_probs: Optional[np.ndarray] = None,
     start_idx: int = 0,
     end_idx: Optional[int] = None,
     use_cash_yield: bool = True,
@@ -236,11 +237,13 @@ def run_backtest(
     full_end = len(feat) if end_idx is None else min(end_idx, len(feat))
     sub_all = feat.iloc[:full_end]
     probs_all = ml_probs[:full_end] if (ml_probs is not None and len(ml_probs) >= full_end) else None
+    meta_all = meta_probs[:full_end] if (meta_probs is not None and len(meta_probs) >= full_end) else None
 
     w_all, tags_all, reasons_all, stops_all = generate_artistic_weights(
         sub_all,
         genome=genome,
         ml_probs=probs_all,
+        meta_probs=meta_all,
         leverage=asset.leverage,
     )
 
