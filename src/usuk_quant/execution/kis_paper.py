@@ -158,8 +158,72 @@ class KISVTSClient:
             qty = int(float(row.get("ovrs_cblc_qty", 0) or 0))
             if sym and qty > 0:
                 holdings[sym] = qty
-        out2 = data.get("output2") or {}
-        cash_usd = float(out2.get("frcr_dncl_amt_2", 0.0) or out2.get("ovrs_ord_psbl_amt", 0.0) or 0.0)
+        raw_out2 = data.get("output2")
+        out2 = raw_out2[0] if isinstance(raw_out2, list) and raw_out2 else (raw_out2 if isinstance(raw_out2, dict) else {})
+        cash_usd = 0.0
+        for key in ("frcr_dncl_amt_2", "ovrs_ord_psbl_amt", "frcr_ord_psbl_amt1"):
+            val = float(out2.get(key, 0.0) or 0.0)
+            if val > 0.0:
+                cash_usd = val
+                break
+
+        if cash_usd <= 0.0:
+            try:
+                ps_resp = requests.get(
+                    f"{VTS_BASE_URL}/uapi/overseas-stock/v1/trading/inquire-psamount",
+                    headers=self._headers("VTTS3007R"),
+                    params={
+                        "CANO": self.cano,
+                        "ACNT_PRDT_CD": self.acnt_prdt_cd,
+                        "OVRS_EXCG_CD": "NASD",
+                        "OVRS_ORD_UNPR": "50.00",
+                        "ITEM_CD": "TQQQ",
+                    },
+                    timeout=self.timeout,
+                )
+                ps_json = ps_resp.json() if ps_resp.ok else {}
+                ps_out = ps_json.get("output") or {}
+                print(f"[KIS_VTS] VTTS3007R rt_cd={ps_json.get('rt_cd')} msg={ps_json.get('msg1')} out={ps_out}")
+                for key in ("ovrs_ord_psbl_amt", "ord_psbl_frcr_amt", "frcr_ord_psbl_amt1", "max_ord_psbl_amt"):
+                    val = float(ps_out.get(key, 0.0) or 0.0)
+                    if val > 0.0:
+                        cash_usd = val
+                        break
+            except Exception as exc:
+                print(f"[KIS_VTS] VTTS3007R error: {exc}")
+
+        if cash_usd <= 0.0:
+            try:
+                pb_resp = requests.get(
+                    f"{VTS_BASE_URL}/uapi/overseas-stock/v1/trading/inquire-present-balance",
+                    headers=self._headers("VTRP6504R"),
+                    params={
+                        "CANO": self.cano,
+                        "ACNT_PRDT_CD": self.acnt_prdt_cd,
+                        "WCRC_FRCR_DVSN_CD": "02",
+                        "NATN_CD": "840",
+                        "TR_MKET_CD": "00",
+                        "INQR_DVSN_CD": "00",
+                    },
+                    timeout=self.timeout,
+                )
+                pb_json = pb_resp.json() if pb_resp.ok else {}
+                pb_out2 = pb_json.get("output2") or []
+                pb_out3 = pb_json.get("output3") or {}
+                print(f"[KIS_VTS] VTRP6504R rt_cd={pb_json.get('rt_cd')} msg={pb_json.get('msg1')} out2={pb_out2[:1] if isinstance(pb_out2, list) else pb_out2} out3={pb_out3}")
+                row2 = pb_out2[0] if isinstance(pb_out2, list) and pb_out2 else (pb_out2 if isinstance(pb_out2, dict) else {})
+                for key in ("frcr_dncl_amt_2", "frcr_use_psbl_amt"):
+                    val = float(row2.get(key, 0.0) or 0.0)
+                    if val > 0.0:
+                        cash_usd = val
+                        break
+                if cash_usd <= 0.0 and isinstance(pb_out3, dict):
+                    val = float(pb_out3.get("frcr_use_psbl_amt", 0.0) or 0.0)
+                    if val > 0.0:
+                        cash_usd = val
+            except Exception as exc:
+                print(f"[KIS_VTS] VTRP6504R error: {exc}")
+
         return cash_usd, holdings
 
     def place_us_order(self, ticker: str, excd: str, side: str, qty: int, limit_price: float) -> Dict[str, Any]:
