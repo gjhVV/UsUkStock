@@ -1,7 +1,8 @@
 {
-  "cash_usd": 25020.82,
+  "cash_usd": 0.0,
   "holdings": {
-    "TQQQ": 1374
+    "TQQQ": 0,
+    "SOXL": 0
   },
   "executed_keys": [
     "2026-12-24:TQQQ:BUY"
@@ -27,6 +28,6 @@
       "broker_msg": ""
     }
   ],
-  "last_updated": "2026-12-25T14:54:44.076136+00:00",
-  "mode": "DRY_RUN"
+  "last_updated": "2026-12-25T15:28:57.585529+00:00",
+  "mode": "KIS_VTS_LIVE"
 }
