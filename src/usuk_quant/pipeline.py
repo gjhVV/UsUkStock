@@ -45,8 +45,8 @@ def _korean_action_badge(tag: str, weight_pct: float, prev_weight_pct: float) ->
         return "📈 비중 확대", "buy"
     if tag == "EUPHORIA_TRIM":
         return "✂️ 과열 분할익절", "trim"
-    if tag in ("VIX_TERM_BRAKE", "CHOP_DAMPEN", "SCALE_OUT"):
-        return "🛡️ 변동성 감속", "trim"
+    if tag in ("VIX_TERM_BRAKE", "CHOP_DAMPEN", "SCALE_OUT", "VOL_EXP_BRAKE", "RATE_SHOCK_TRIM"):
+        return "🛡️ 변동성·금리 감속", "trim"
     if tag in ("ATR_TRAIL_EXIT", "VIX_PANIC_EXIT", "TREND_EXIT", "FAST_CRASH_SHIELD"):
         return "🚨 전량 매도·방어", "sell"
     if tag in ("STOPLOSS_GUARD_PAUSE", "POST_STOP_WAIT"):

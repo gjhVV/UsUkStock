@@ -55,6 +55,17 @@ class StrategyGenome:
     ml_weight: float = 0.25            # Weight of calibrated Walk-Forward AI probability tilt (0..0.55)
     min_rebalance_delta: float = 0.15  # Anti-churn deadband for weight adjustments
 
+    # 7. Leveraged-ETF Extensions (Watchdog Box2/MACD, Vol-Expansion Drag, TNX Rate Shock, Fast RSI5 Trim)
+    # Neutral defaults (1.0 / 0.0) preserve exact backward-compatibility for previously saved Champions.
+    vol_exp_th: float = 1.45           # Short/long vol ratio (vol10/vol60) spike threshold
+    vol_exp_dampen: float = 1.00       # Exposure multiplier on vol-expansion spike (0.50..1.00)
+    box2_breakout_th: float = 78.0     # Watchdog dynamic Box2 breakout threshold (65..92%)
+    box2_boost: float = 0.00           # Bonus exposure when Box2 breakout & MACD hist > 0 (0.0..0.25)
+    tnx_shock_th_bp: float = 40.0      # 20d 10Y Treasury yield surge threshold in bps (25..80)
+    tnx_shock_dampen: float = 1.00     # Exposure multiplier during bond-yield shock (0.55..1.00)
+    fast_trim_rsi5: float = 90.0       # Composer-style ultra-short RSI(5) overheat threshold (82..96)
+    fast_trim_to: float = 1.00         # Partial profit lock cap on fast RSI(5) overheat (0.55..1.00)
+
     def to_dict(self) -> dict:
         return asdict(self)
 
@@ -88,6 +99,14 @@ class StrategyGenome:
             post_stop_days=int(np.clip(int(round(self.post_stop_days)), 0, 8)),
             ml_weight=float(np.clip(self.ml_weight, 0.0, 0.55)),
             min_rebalance_delta=float(np.clip(self.min_rebalance_delta, 0.10, 0.28)),
+            vol_exp_th=float(np.clip(self.vol_exp_th, 1.25, 1.95)),
+            vol_exp_dampen=float(np.clip(self.vol_exp_dampen, 0.50, 1.00)),
+            box2_breakout_th=float(np.clip(self.box2_breakout_th, 65.0, 92.0)),
+            box2_boost=float(np.clip(self.box2_boost, 0.0, 0.25)),
+            tnx_shock_th_bp=float(np.clip(self.tnx_shock_th_bp, 25.0, 80.0)),
+            tnx_shock_dampen=float(np.clip(self.tnx_shock_dampen, 0.55, 1.00)),
+            fast_trim_rsi5=float(np.clip(self.fast_trim_rsi5, 82.0, 96.0)),
+            fast_trim_to=float(np.clip(self.fast_trim_to, 0.55, 1.00)),
         )
 
 
@@ -116,6 +135,14 @@ def default_genome_for_leverage(leverage: float) -> StrategyGenome:
             post_stop_days=3,
             ml_weight=0.25,
             min_rebalance_delta=0.16,
+            vol_exp_th=1.40,
+            vol_exp_dampen=0.75,
+            box2_breakout_th=78.0,
+            box2_boost=0.10,
+            tnx_shock_th_bp=35.0,
+            tnx_shock_dampen=0.80,
+            fast_trim_rsi5=89.0,
+            fast_trim_to=0.75,
         )
     if leverage >= 3.5:  # 4x (SOXL.L)
         return StrategyGenome(
@@ -140,6 +167,14 @@ def default_genome_for_leverage(leverage: float) -> StrategyGenome:
             post_stop_days=3,
             ml_weight=0.25,
             min_rebalance_delta=0.16,
+            vol_exp_th=1.42,
+            vol_exp_dampen=0.78,
+            box2_breakout_th=76.0,
+            box2_boost=0.12,
+            tnx_shock_th_bp=40.0,
+            tnx_shock_dampen=0.82,
+            fast_trim_rsi5=90.0,
+            fast_trim_to=0.78,
         )
     # 3x (TQQQ, SOXL, SMH3.L)
     return StrategyGenome(
@@ -164,6 +199,14 @@ def default_genome_for_leverage(leverage: float) -> StrategyGenome:
         post_stop_days=2,
         ml_weight=0.25,
         min_rebalance_delta=0.15,
+        vol_exp_th=1.48,
+        vol_exp_dampen=0.84,
+        box2_breakout_th=75.0,
+        box2_boost=0.12,
+        tnx_shock_th_bp=45.0,
+        tnx_shock_dampen=0.85,
+        fast_trim_rsi5=91.0,
+        fast_trim_to=0.82,
     )
 
 
@@ -202,8 +245,13 @@ def generate_artistic_weights(
     kal_slope = feat["u_kalman_slope5_pct"].to_numpy(dtype=float)
     sqz_mom = feat["u_sqz_mom_pct"].to_numpy(dtype=float)
     rsi2 = feat["u_rsi2"].to_numpy(dtype=float)
+    rsi5 = feat["u_rsi5"].to_numpy(dtype=float) if "u_rsi5" in feat.columns else np.full(n, 50.0, dtype=float)
     rsi14 = feat["u_rsi14"].to_numpy(dtype=float)
     z20 = feat["u_price_z20"].to_numpy(dtype=float)
+    vol_ratio_10_60 = feat["u_vol_ratio_10_60"].to_numpy(dtype=float) if "u_vol_ratio_10_60" in feat.columns else np.ones(n, dtype=float)
+    box2_pos = feat["u_box2_pos_pct"].to_numpy(dtype=float) if "u_box2_pos_pct" in feat.columns else np.full(n, 50.0, dtype=float)
+    macd_hist = feat["u_macd_hist_pct"].to_numpy(dtype=float) if "u_macd_hist_pct" in feat.columns else np.zeros(n, dtype=float)
+    tnx_chg20 = feat["tnx_chg20_bp"].to_numpy(dtype=float) if "tnx_chg20_bp" in feat.columns else np.zeros(n, dtype=float)
     a_close = feat["a_close"].to_numpy(dtype=float)
     a_atr20 = feat["a_atr20_pct"].to_numpy(dtype=float)
 
@@ -240,6 +288,14 @@ def generate_artistic_weights(
     atr_mult = g.atr_trail_mult
     post_stop_cd = g.post_stop_days
     min_reb = g.min_rebalance_delta
+    vexp_th = g.vol_exp_th
+    vexp_damp = g.vol_exp_dampen
+    b2_th = g.box2_breakout_th
+    b2_boost = g.box2_boost
+    tnx_th = g.tnx_shock_th_bp
+    tnx_damp = g.tnx_shock_dampen
+    f_rsi5 = g.fast_trim_rsi5
+    f_trim = g.fast_trim_to
 
     for i in range(n):
         c = a_close[i]
@@ -255,8 +311,13 @@ def generate_artistic_weights(
         ks = kal_slope[i]
         sm = sqz_mom[i]
         r2 = rsi2[i]
+        r5 = rsi5[i]
         r14 = rsi14[i]
         zv = z20[i]
+        vr = vol_ratio_10_60[i]
+        b2 = box2_pos[i]
+        mh = macd_hist[i]
+        tx = tnx_chg20[i]
         atr_p = a_atr20[i]
         mp = probs[i] if (has_ml and probs is not None) else 0.5
 
@@ -361,12 +422,36 @@ def generate_artistic_weights(
                         tag = "CHOP_DAMPEN"
                     reason_parts.append(f"웨이블릿 노이즈({wr:.2f}) 감속")
 
+            # Short-term realized vol expansion brake (vol10 / vol60 spike -> pre-emptive drag shield)
+            if target_w > 0.0 and vexp_damp < 0.999 and vr >= vexp_th:
+                target_w *= vexp_damp
+                if not fast_mode:
+                    if tag == "TREND_HOLD":
+                        tag = "VOL_EXP_BRAKE"
+                    reason_parts.append(f"단기변동성 급팽창({vr:.2f}x) 감속")
+
+            # 10Y Treasury Yield shock guard (20d jump >= tnx_shock_th_bp -> rate-tantrum defense)
+            if target_w > 0.0 and tnx_damp < 0.999 and tx >= tnx_th:
+                target_w *= tnx_damp
+                if not fast_mode:
+                    if tag == "TREND_HOLD":
+                        tag = "RATE_SHOCK_TRIM"
+                    reason_parts.append(f"금리급등({tx:+.0f}bp) 방어축소")
+
             if target_w > 0.0 and ks > 0.20 and sm > 0.0:
                 target_w += kal_boost
                 if target_w > 1.0:
                     target_w = 1.0
                 if not fast_mode:
                     reason_parts.append("칼만·스퀴즈 모멘텀 가속")
+
+            # Watchdog dynamic ATR Box2 + MACD Histogram breakout boost
+            if target_w > 0.0 and b2_boost > 0.001 and b2 >= b2_th and mh > 0.0:
+                target_w += b2_boost
+                if target_w > 1.0:
+                    target_w = 1.0
+                if not fast_mode:
+                    reason_parts.append(f"와치독 Box2({b2:.0f}%)·MACD 돌파가속")
 
             if has_ml and ml_w > 0.0 and target_w > 0.0:
                 ml_tilt = (mp - 0.50) * 2.0 * ml_w
@@ -386,6 +471,11 @@ def generate_artistic_weights(
                 if not fast_mode:
                     tag = "EUPHORIA_TRIM"
                     reason_parts.append(f"과열분할익절(Z={zv:+.2f}, RSI14={r14:.0f})")
+            elif target_w > f_trim and f_trim < 0.999 and r5 >= f_rsi5 and zv >= 1.75:
+                target_w = f_trim
+                if not fast_mode:
+                    tag = "EUPHORIA_TRIM"
+                    reason_parts.append(f"단기과열 분할익절(RSI5={r5:.0f}, Z={zv:+.2f})")
 
             if target_w < 0.14:
                 target_w = 0.0
