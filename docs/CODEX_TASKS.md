@@ -34,3 +34,12 @@
 ## Milestone 4: 실전 주문 브리지 (KIS / 모의투자) (`feat/codex-broker-bridge`)
 - [ ] `gjhVV/stockList` 패턴을 참고한 `src/usuk_quant/execution/kis_bridge.py` (Dry-run 기본값, T+1 목표 비중 → 주문 수량 산출, 일일 손실 서킷 브레이커)
 - [ ] `tests/test_execution_bridge.py`: 주문 수량 라운딩, 최소 리밸런싱 밴드(`min_rebalance_delta`), 서킷 브레이커 단위 테스트
+
+---
+
+## Autoresearch Keep/Discard 프로토콜 (`karpathy/autoresearch` × `ECC`)
+1. **단일 가설**: 한 번에 1개의 명확한 가설만 수정한다.
+2. **고정 예산 검증**: `python3 scripts/run_pipeline.py --mode evolve --generations 10 --population 28` 및 `pytest -v`를 실행한다.
+3. **Keep / Discard 판정**:
+   - **Keep**: OOS Calmar·CAGR이 기존 Champion을 상회하고 `pytest -v`가 전부 통과한 경우만 PR로 유지한다.
+   - **Discard**: 성과가 정체/하락하면 즉시 `git reset`하고 실패 원인을 [`docs/DECISIONS.md`](DECISIONS.md)의 `Rejected`에 3줄로 기록한다.

@@ -36,6 +36,14 @@ const GENOME_LABELS = {
   post_stop_days: "손절 후 쿨다운 (거래일)",
   ml_weight: "AI 안전확률 반영 가중치",
   min_rebalance_delta: "리밸런싱 데드밴드",
+  vol_exp_th: "단기변동성 팽창 임계",
+  vol_exp_dampen: "변동성 팽창 감속배수",
+  box2_breakout_th: "와치독 Box2 돌파 임계(%)",
+  box2_boost: "Box2·MACD 돌파 보너스",
+  tnx_shock_th_bp: "미10년물 금리쇼크(bp)",
+  tnx_shock_dampen: "금리쇼크 방어 감속배수",
+  fast_trim_rsi5: "단기과열 분할익절 RSI(5)",
+  fast_trim_to: "단기과열 축소 목표비중",
 };
 
 const REGIME_KR = {
@@ -160,6 +168,11 @@ function renderMacroAndHero() {
   const vtState = mp.vix_term_ratio < 0.96 ? "콘탱고(안정)" : mp.vix_term_ratio > 1.02 ? "백워데이션(경계)" : "중립";
   const vtCls = mp.vix_term_ratio < 0.96 ? "pos" : mp.vix_term_ratio > 1.02 ? "neg" : "warn";
 
+  const ph = meta.pipeline_health;
+  const phBadge = ph
+    ? `<span class="macro-pill">AI 헬스<strong class="${ph.all_assets_ok ? "pos" : "neg"}">${ph.active_ml_count}/5 ACTIVE · AUC ${ph.avg_ml_auc.toFixed(3)}</strong></span>`
+    : "";
+
   document.getElementById("macro-pills").innerHTML = `
     <span class="macro-pill">VIX<strong>${mp.vix.toFixed(1)}</strong></span>
     <span class="macro-pill">VIX/VIX3M<strong class="${vtCls}">${mp.vix_term_ratio.toFixed(3)} (${vtState})</strong></span>
@@ -167,6 +180,7 @@ function renderMacroAndHero() {
     <span class="macro-pill">QQQ<strong>$${mp.qqq_close.toFixed(2)}</strong></span>
     <span class="macro-pill">SOXX<strong>$${mp.soxx_close.toFixed(2)}</strong></span>
     <span class="macro-pill">SPY vs 200MA<strong class="${clsSign(mp.spy_dist200_pct)}">${fmtPct(mp.spy_dist200_pct, 1)}</strong></span>
+    ${phBadge}
   `;
 
   // Hero KPIs
