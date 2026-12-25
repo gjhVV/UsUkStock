@@ -77,9 +77,15 @@ function destroyChart(id) {
 
 async function init() {
   try {
-    const resp = await fetch(`./data/dashboard_snapshot.json?t=${Date.now()}`);
+    const [resp, kisResp] = await Promise.all([
+      fetch(`./data/dashboard_snapshot.json?t=${Date.now()}`),
+      fetch(`./data/kis_paper_ledger.json?t=${Date.now()}`).catch(() => null),
+    ]);
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     STATE.snapshot = await resp.json();
+    if (kisResp && kisResp.ok) {
+      STATE.kisLedger = await kisResp.json().catch(() => null);
+    }
     wireEvents();
     renderAll();
   } catch (err) {
@@ -102,6 +108,7 @@ function wireEvents() {
       if (tab === "studio") renderStudio();
       if (tab === "evolution") renderEvolution();
       if (tab === "portfolio") renderPortfolio();
+      if (tab === "kis") renderKisPaper();
       if (tab === "audit") renderAudit();
     });
   });
@@ -891,6 +898,83 @@ function renderPortfolio() {
       </div>
     `;
     allocWrap.appendChild(div);
+  });
+}
+
+function renderKisPaper() {
+  const { assets, portfolios } = STATE.snapshot;
+  const ledger = STATE.kisLedger || { cash_usd: 100000, holdings: {}, history: [], mode: "DRY_RUN", last_updated: "" };
+  const holdings = ledger.holdings || {};
+  const cashUsd = Number(ledger.cash_usd || 0);
+  const targetAlloc = portfolios?.us_core?.latest_allocation_pct || {};
+
+  const usSpecs = [
+    { key: "TQQQ", excd: "NASD" },
+    { key: "SOXL", excd: "AMEX" },
+  ];
+
+  let stockVal = 0;
+  usSpecs.forEach(({ key }) => {
+    const qty = Number(holdings[key] || 0);
+    const px = Number(assets?.[key]?.live_signal?.close || 0);
+    stockVal += qty * px;
+  });
+  const totalEq = Math.max(1e-9, cashUsd + stockVal);
+
+  document.getElementById("kis-kpis").innerHTML = `
+    <div class="stat-card"><div class="stat-lbl">실행 모드</div><div class="stat-val">${ledger.mode || "DRY_RUN"}</div></div>
+    <div class="stat-card"><div class="stat-lbl">총 평가자산</div><div class="stat-val mono pos">$${fmtNum(totalEq, 2)}</div></div>
+    <div class="stat-card"><div class="stat-lbl">USD 예수금</div><div class="stat-val mono">$${fmtNum(cashUsd, 2)}</div></div>
+    <div class="stat-card"><div class="stat-lbl">TQQQ 보유수량</div><div class="stat-val mono">${Number(holdings.TQQQ || 0).toLocaleString("en-US")} 주</div></div>
+    <div class="stat-card"><div class="stat-lbl">SOXL 보유수량</div><div class="stat-val mono">${Number(holdings.SOXL || 0).toLocaleString("en-US")} 주</div></div>
+    <div class="stat-card"><div class="stat-lbl">최근 원장 갱신</div><div class="stat-val mono" style="font-size:0.9rem">${ledger.last_updated ? ledger.last_updated.slice(0, 16).replace("T", " ") : "—"}</div></div>
+  `;
+
+  const hBody = document.querySelector("#kis-holdings-table tbody");
+  hBody.innerHTML = "";
+  usSpecs.forEach(({ key, excd }) => {
+    const a = assets[key];
+    if (!a) return;
+    const px = Number(a.live_signal.close || 0);
+    const qty = Number(holdings[key] || 0);
+    const val = qty * px;
+    const curW = (val / totalEq) * 100.0;
+    const tgtW = Number(targetAlloc[key] ?? a.live_signal.target_weight_pct ?? 0);
+    const tr = document.createElement("tr");
+    tr.innerHTML = `
+      <td class="mono" style="color:${a.spec.color}"><strong>${a.spec.ticker}</strong></td>
+      <td class="mono">${excd}</td>
+      <td class="num">$${fmtNum(px, 2)}</td>
+      <td class="num"><strong>${qty.toLocaleString("en-US")}</strong></td>
+      <td class="num">$${fmtNum(val, 2)}</td>
+      <td class="num">${curW.toFixed(1)}%</td>
+      <td class="num pos"><strong>${tgtW.toFixed(1)}%</strong></td>
+    `;
+    hBody.appendChild(tr);
+  });
+
+  const kBody = document.querySelector("#kis-ledger-table tbody");
+  kBody.innerHTML = "";
+  const hist = (ledger.history || []).slice().reverse();
+  if (!hist.length) {
+    kBody.innerHTML = `<tr><td colspan="9" class="muted" style="text-align:center;padding:18px;">아직 실행된 모의주문 기록이 없습니다.</td></tr>`;
+    return;
+  }
+  hist.forEach((o) => {
+    const isBuy = o.side === "BUY";
+    const tr = document.createElement("tr");
+    tr.innerHTML = `
+      <td class="mono">${o.market_date || "—"}</td>
+      <td class="mono"><strong>${o.ticker}</strong></td>
+      <td class="mono">${o.excd}</td>
+      <td><span class="badge-pill ${isBuy ? "sev-buy" : "sev-sell"}">${o.side}</span></td>
+      <td class="num">${Number(o.executed_qty ?? o.qty).toLocaleString("en-US")}</td>
+      <td class="num">$${fmtNum(o.limit_price, 2)}</td>
+      <td class="num">$${fmtNum(o.est_value_usd, 2)}</td>
+      <td class="mono">${o.status}</td>
+      <td>${o.reason || ""}</td>
+    `;
+    kBody.appendChild(tr);
   });
 }
 

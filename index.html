@@ -62,6 +62,9 @@
       <button class="tab-btn" role="tab" data-tab="portfolio" aria-selected="false">
         🌐 US+UK 포트폴리오 &amp; 시뮬레이터
       </button>
+      <button class="tab-btn" role="tab" data-tab="kis" aria-selected="false">
+        🏦 한투 모의투자 (TQQQ·SOXL)
+      </button>
       <button class="tab-btn" role="tab" data-tab="audit" aria-selected="false">
         📋 시그널 원장 &amp; 무누수 검증
       </button>
@@ -408,6 +411,86 @@
                 <th>국면(Regime)</th>
                 <th class="num">AI 안전확률</th>
                 <th>판단 근거</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 6: KIS Paper Trading (TQQQ & SOXL only) -->
+    <section id="tab-kis" class="tab-panel">
+      <div class="section-head">
+        <div>
+          <h2>한국투자증권 해외주식 모의투자 (VTS · TQQQ &amp; SOXL 전용)</h2>
+          <p class="section-desc">매도 우선(SELL→BUY) · 12% 리밸런싱 데드밴드 · ±15bp 지정가 버퍼 · +6% 갭상승 추격차단 · 멱등성 원장</p>
+        </div>
+      </div>
+
+      <div id="kis-kpis" class="stat-strip"></div>
+
+      <div class="split-2" style="margin-top: 18px;">
+        <div class="card panel-block">
+          <div class="panel-header">
+            <div>
+              <h3>현재 모의계좌 보유 현황 vs AI 목표 비중</h3>
+              <p class="muted-sm">미국 VTS 지원 종목(TQQQ·SOXL)만 자동 리밸런싱 대상에 포함됩니다</p>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table compact" id="kis-holdings-table">
+              <thead>
+                <tr>
+                  <th>종목</th>
+                  <th>거래소</th>
+                  <th class="num">현재가</th>
+                  <th class="num">보유수량</th>
+                  <th class="num">평가금액</th>
+                  <th class="num">현재비중</th>
+                  <th class="num">AI 목표비중</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card panel-block">
+          <div class="panel-header">
+            <div>
+              <h3>한투 VTS 실계좌(모의) 자동매매 연동 가이드</h3>
+              <p class="muted-sm">GitHub Actions 스케줄 (미국 개장 14:40 UTC / 마감전 20:45 UTC)</p>
+            </div>
+          </div>
+          <ul class="audit-list">
+            <li><strong>안전 기본값 (DRY_RUN):</strong> API 키가 없거나 <code>KIS_DRY_RUN=true</code>일 때는 <code>data/kis_paper_ledger.json</code> 가상 원장에만 시뮬레이션 기록됩니다.</li>
+            <li><strong>모의투자 실주문 전환:</strong> GitHub 저장소 <code>Settings → Secrets and variables → Actions</code>에 <code>KIS_APP_KEY</code>, <code>KIS_APP_SECRET</code>, <code>KIS_ACCOUNT_NO</code>를 등록하고 Variable <code>KIS_DRY_RUN=false</code>로 설정하세요.</li>
+            <li><strong>주문 최적화 정책:</strong> <code>TQQQ(NASD)</code>·<code>SOXL(AMEX)</code>만 <code>VTTT1002U/VTTT1001U</code> 지정가로 주문하며, 동일 기준일 중복 주문은 원장에서 자동 차단됩니다.</li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="card panel-block" style="margin-top: 20px;">
+        <div class="panel-header">
+          <div>
+            <h3>한투 모의투자 주문·체결 원장 (kis_paper_ledger.json)</h3>
+            <p class="muted-sm">최근 실행 이력 (최신순)</p>
+          </div>
+        </div>
+        <div class="table-wrap scroll-y">
+          <table class="data-table compact" id="kis-ledger-table">
+            <thead>
+              <tr>
+                <th>기준일</th>
+                <th>종목</th>
+                <th>거래소</th>
+                <th>매매</th>
+                <th class="num">수량</th>
+                <th class="num">지정가</th>
+                <th class="num">주문금액</th>
+                <th>상태</th>
+                <th>사유</th>
               </tr>
             </thead>
             <tbody></tbody>
