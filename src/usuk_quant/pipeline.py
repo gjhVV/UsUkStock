@@ -14,9 +14,10 @@ import pandas as pd
 from usuk_quant.config import DATA_DIR, EVOLUTION_POLICY, TARGET_ASSETS, AssetSpec
 from usuk_quant.data.fetcher import fetch_all_market_data
 from usuk_quant.data.synthetic import build_all_extended_datasets
-from usuk_quant.engine.backtester import BacktestResult, run_backtest
+from usuk_quant.engine.backtester import BacktestResult, compute_trigger_quality_audit, run_backtest
 from usuk_quant.engine.committee import build_committee_brief
 from usuk_quant.engine.genome import StrategyGenome, default_genome_for_leverage
+from usuk_quant.engine.inverse_lane import run_separate_inverse_lane
 from usuk_quant.engine.portfolio import build_multi_asset_portfolio
 from usuk_quant.evolution.genetic_evolver import (
     CHAMPIONS_PATH,
@@ -32,6 +33,7 @@ from usuk_quant.evolution.ml_predictor import (
     run_purged_walk_forward_meta_ml,
     run_purged_walk_forward_ml,
 )
+from usuk_quant.indicators.market_pulse import PULSE_LABELS
 from usuk_quant.indicators.quant_signals import build_asset_feature_frame, compute_macro_indicators
 
 DASHBOARD_SNAPSHOT_PATH = DATA_DIR / "dashboard_snapshot.json"
@@ -96,11 +98,13 @@ def _serialize_backtest(
             }
         )
 
+    end_date = res.equity_curve.index[-1].strftime("%Y-%m-%d") if n > 0 else ""
     return {
         "start_date": res.equity_curve.index[0].strftime("%Y-%m-%d") if n > 0 else "",
-        "end_date": res.equity_curve.index[-1].strftime("%Y-%m-%d") if n > 0 else "",
+        "end_date": end_date,
         "metrics": res.metrics,
         "stress_breakdown": res.stress_breakdown,
+        "trigger_audit": compute_trigger_quality_audit(res.trades, as_of_date=end_date or None),
         "trades": res.trades[-120:][::-1],  # Most recent first for UI table
         "markers": markers[-160:],
         "series": {
@@ -396,6 +400,32 @@ def run_full_pipeline(
     last_soxx = raw_data["SOXX"].iloc[-1]
     market_date = max(s["date"] for s in today_signals)
 
+    pulse_dual_int = int(round(float(last_mac.get("pulse_dual_state", 0.0))))
+    pulse_label = PULSE_LABELS.get(pulse_dual_int, "UPTREND")
+
+    # Separate Crisis-Only Inverse Hedge Lane (SQQQ, isolated from core long ledger)
+    inverse_lane = run_separate_inverse_lane(raw_data, macro_df)
+
+    # Cross-Asset Deterministic Trigger Quality Operations Report (all 5 assets)
+    all_ext_trades: List[Dict[str, Any]] = []
+    for res in extended_results.values():
+        all_ext_trades.extend(res.trades)
+    cross_audit = compute_trigger_quality_audit(all_ext_trades, as_of_date=market_date)
+    ops_report = {
+        "as_of": market_date,
+        "total_closed_trades": cross_audit["total_closed"],
+        "top_trusted_trigger": cross_audit["top_trusted_trigger"],
+        "entry_triggers": cross_audit["entry_triggers"],
+        "exit_triggers": cross_audit["exit_triggers"],
+        "watch_triggers": [r for r in cross_audit["entry_triggers"] if r.get("trust_tier") == "WATCH"],
+        "integrations": {
+            "stance_protocol": "stance/1",
+            "stance_url": "https://analysis.stocksimulation.kr/?tab=stance",
+            "stance_symbols": ["TQQQ", "SOXL"],
+            "telegram_brief_ready": True,
+        },
+    }
+
     ledger_rows = record_daily_signals(today_signals)
     evo_summary = {
         "market_date": market_date,
@@ -434,6 +464,11 @@ def run_full_pipeline(
                 "vix_term_ratio": round(float(last_mac["vix_term_ratio"]), 3),
                 "tnx_10y": round(float(last_mac["tnx_level"]), 2),
                 "fear_greed": round(float(last_mac.get("fear_greed_score", 50.0)), 1),
+                "market_pulse_label": pulse_label,
+                "pulse_dual_state": pulse_dual_int,
+                "pulse_spy_dd": int(round(float(last_mac.get("pulse_spy_dd", 0.0)))),
+                "pulse_qqq_dd": int(round(float(last_mac.get("pulse_qqq_dd", 0.0)))),
+                "pulse_ftd_recent": bool(float(last_mac.get("pulse_ftd_recent", 0.0)) >= 1.0),
                 "spy_dist200_pct": round(float(last_mac["spy_dist200_pct"]), 2),
                 "qqq_close": round(float(last_qqq["close"]), 2),
                 "soxx_close": round(float(last_soxx["close"]), 2),
@@ -441,6 +476,8 @@ def run_full_pipeline(
         },
         "assets": assets_payload,
         "portfolios": portfolios,
+        "inverse_lane": inverse_lane,
+        "ops_report": ops_report,
         "evolution_history": evo_history[-30:][::-1],
         "signal_ledger_tail": ledger_rows[-50:][::-1],
     }

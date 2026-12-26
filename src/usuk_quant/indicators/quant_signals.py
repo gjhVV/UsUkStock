@@ -364,6 +364,12 @@ def compute_macro_indicators(raw_data: Dict[str, pd.DataFrame]) -> pd.DataFrame:
     else:
         fear_greed_score = (fg_mom + fg_vix) / 2.0
 
+    # Dual-Index O'Neil Market Pulse (SPY + QQQ Distribution Days & Follow-Through Day)
+    from usuk_quant.indicators.market_pulse import compute_dual_index_market_pulse
+
+    qqq_raw = raw_data.get("QQQ", spy)
+    pulse_df = compute_dual_index_market_pulse(spy, qqq_raw)
+
     return pd.DataFrame(
         {
             "vix_level": vix,
@@ -377,6 +383,13 @@ def compute_macro_indicators(raw_data: Dict[str, pd.DataFrame]) -> pd.DataFrame:
             "spy_dist200_pct": spy_dist200_pct,
             "spy_roc20_pct": spy_roc20_pct,
             "fear_greed_score": fear_greed_score,
+            "pulse_dual_state": pulse_df["pulse_dual_state"],
+            "pulse_spy_state": pulse_df["pulse_spy_state"],
+            "pulse_qqq_state": pulse_df["pulse_qqq_state"],
+            "pulse_spy_dd": pulse_df["pulse_spy_dd"],
+            "pulse_qqq_dd": pulse_df["pulse_qqq_dd"],
+            "pulse_dd_max": pulse_df["pulse_dd_max"],
+            "pulse_ftd_recent": pulse_df["pulse_ftd_recent"],
         },
         index=idx,
     )

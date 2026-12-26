@@ -160,6 +160,8 @@ def _extract_trades(
     prev_w = 0.0
     pos_entry_price: Optional[float] = None
     pos_entry_date: Optional[str] = None
+    pos_entry_tag: Optional[str] = None
+    pos_entry_idx: Optional[int] = None
     pos_peak_price: float = 0.0
 
     for i in range(n):
@@ -171,12 +173,21 @@ def _extract_trades(
 
         delta = w - prev_w
         if abs(delta) >= 0.05:
+            trade_entry_tag: Optional[str] = pos_entry_tag
+            trade_hold_days: Optional[int] = (i - pos_entry_idx) if pos_entry_idx is not None else None
+            trade_entry_date: Optional[str] = pos_entry_date
+
             if prev_w == 0.0 and w > 0.0:
                 side = "BUY"
                 pnl_pct = None
                 pos_entry_price = c
                 pos_entry_date = dt_str
+                pos_entry_tag = action_tags[i]
+                pos_entry_idx = i
                 pos_peak_price = c
+                trade_entry_tag = pos_entry_tag
+                trade_entry_date = pos_entry_date
+                trade_hold_days = 0
             elif prev_w > 0.0 and w == 0.0:
                 side = "SELL"
                 if pos_entry_price and pos_entry_price > 0:
@@ -185,6 +196,8 @@ def _extract_trades(
                     pnl_pct = None
                 pos_entry_price = None
                 pos_entry_date = None
+                pos_entry_tag = None
+                pos_entry_idx = None
                 pos_peak_price = 0.0
             elif delta > 0:
                 side = "SCALE_IN"
@@ -192,6 +205,11 @@ def _extract_trades(
                 if pos_entry_price is None:
                     pos_entry_price = c
                     pos_entry_date = dt_str
+                    pos_entry_tag = action_tags[i]
+                    pos_entry_idx = i
+                    trade_entry_tag = pos_entry_tag
+                    trade_entry_date = pos_entry_date
+                    trade_hold_days = 0
             else:
                 side = "PARTIAL_SELL"
                 if pos_entry_price and pos_entry_price > 0:
@@ -204,17 +222,100 @@ def _extract_trades(
                     "date": dt_str,
                     "side": side,
                     "tag": action_tags[i],
+                    "entry_tag": trade_entry_tag,
+                    "hold_days": trade_hold_days,
                     "price": round(c, 4),
                     "prev_weight": round(prev_w * 100.0, 1),
                     "new_weight": round(w * 100.0, 1),
                     "delta_weight": round(delta * 100.0, 1),
                     "pnl_pct": pnl_pct,
-                    "entry_date": pos_entry_date,
+                    "entry_date": trade_entry_date,
                     "reason": reasons[i],
                 }
             )
             prev_w = w
     return trades
+
+
+def compute_trigger_quality_audit(
+    trades: List[Dict[str, Any]],
+    as_of_date: Optional[str] = None,
+    recent_calendar_days: int = 180,
+) -> Dict[str, Any]:
+    """Deterministic self-scoring audit by entry action tag and exit action tag (no LLM needed).
+
+    Groups completed/partial exit trades by their originating `entry_tag` to measure real win rate,
+    payoff ratio, expectancy, holding days, and recent 180-day stability.
+    """
+    closed = [t for t in trades if t.get("pnl_pct") is not None]
+    if not closed:
+        return {"entry_triggers": [], "exit_triggers": [], "top_trusted_trigger": None, "total_closed": 0}
+
+    ref_ts = pd.Timestamp(as_of_date) if as_of_date else pd.Timestamp(closed[-1]["date"])
+    cutoff_ts = ref_ts - pd.Timedelta(days=recent_calendar_days)
+
+    def _summarize(groups: Dict[str, List[Dict[str, Any]]], include_trust: bool = True) -> List[Dict[str, Any]]:
+        rows: List[Dict[str, Any]] = []
+        for tag, items in groups.items():
+            pnls = [float(x["pnl_pct"]) for x in items]
+            wins = [p for p in pnls if p > 0.0]
+            losses = [p for p in pnls if p <= 0.0]
+            cnt = len(pnls)
+            wr = (len(wins) / cnt * 100.0) if cnt else 0.0
+            avg_w = float(np.mean(wins)) if wins else 0.0
+            avg_l = float(np.mean(losses)) if losses else 0.0
+            payoff = (avg_w / abs(avg_l)) if losses and abs(avg_l) > 1e-9 else (5.0 if wins else 0.0)
+            exp = float(np.mean(pnls)) if pnls else 0.0
+            holds = [int(x["hold_days"]) for x in items if x.get("hold_days") is not None]
+            avg_hold = float(np.mean(holds)) if holds else 0.0
+
+            rec = [float(x["pnl_pct"]) for x in items if pd.Timestamp(x["date"]) >= cutoff_ts]
+            rec_wr = (sum(1 for p in rec if p > 0.0) / len(rec) * 100.0) if rec else None
+
+            row: Dict[str, Any] = {
+                "tag": tag,
+                "count": cnt,
+                "win_rate_pct": round(wr, 1),
+                "avg_win_pct": round(avg_w, 2),
+                "avg_loss_pct": round(avg_l, 2),
+                "payoff_ratio": round(min(payoff, 20.0), 2),
+                "expectancy_pct": round(exp, 2),
+                "avg_hold_days": round(avg_hold, 1),
+                "recent_180d_count": len(rec),
+                "recent_180d_win_rate_pct": round(rec_wr, 1) if rec_wr is not None else None,
+            }
+            if include_trust:
+                if cnt >= 3 and exp >= 2.0 and (wr >= 50.0 or payoff >= 1.8):
+                    tier = "HIGH_TRUST"
+                elif cnt >= 3 and exp < 0.0:
+                    tier = "WATCH"
+                else:
+                    tier = "NEUTRAL"
+                row["trust_tier"] = tier
+            rows.append(row)
+        rows.sort(key=lambda r: (r["expectancy_pct"], r["count"]), reverse=True)
+        return rows
+
+    by_entry: Dict[str, List[Dict[str, Any]]] = {}
+    by_exit: Dict[str, List[Dict[str, Any]]] = {}
+    for t in closed:
+        e_tag = str(t.get("entry_tag") or "TREND_ENTRY")
+        x_tag = str(t.get("tag") or "EXIT")
+        by_entry.setdefault(e_tag, []).append(t)
+        by_exit.setdefault(x_tag, []).append(t)
+
+    entry_rows = _summarize(by_entry, include_trust=True)
+    exit_rows = _summarize(by_exit, include_trust=False)
+
+    trusted = [r for r in entry_rows if r.get("trust_tier") == "HIGH_TRUST"]
+    top_trusted = trusted[0] if trusted else (entry_rows[0] if entry_rows else None)
+
+    return {
+        "entry_triggers": entry_rows,
+        "exit_triggers": exit_rows,
+        "top_trusted_trigger": top_trusted,
+        "total_closed": len(closed),
+    }
 
 
 def run_backtest(

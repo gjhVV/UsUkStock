@@ -299,6 +299,7 @@ _GENE_SCALES = {
     "meta_weight": 0.10,
     "moe_calm_boost": 0.06,
     "moe_stress_dampen": 0.08,
+    "pulse_ftd_boost": 0.08,
 }
 
 # Strategy 1: Cohesive gene blocks for Coordinate / Block Micro-Mutation
@@ -311,7 +312,7 @@ _GENE_BLOCKS: Tuple[Tuple[str, ...], ...] = (
     ("atr_trail_mult", "post_stop_days", "min_rebalance_delta"),
     ("vol_exp_th", "vol_exp_dampen", "box2_breakout_th", "box2_boost", "tnx_shock_th_bp", "tnx_shock_dampen"),
     ("fg_fear_th", "fg_fear_floor"),
-    ("chop14_th", "chop14_dampen", "adx14_th", "adx14_boost"),
+    ("chop14_th", "chop14_dampen", "adx14_th", "adx14_boost", "pulse_ftd_boost"),
     ("ml_weight", "meta_weight", "moe_calm_boost", "moe_stress_dampen"),
 )
 
@@ -494,6 +495,7 @@ def evolve_asset_strategy(
     baseline_champ = incumbent.clipped() if incumbent is not None else seeds[0]
     champ_dict = baseline_champ.to_dict()
     hybrids = [
+        StrategyGenome.from_dict({**champ_dict, "pulse_ftd_boost": 0.20}),
         StrategyGenome.from_dict({**champ_dict, "fg_fear_th": 15.0, "fg_fear_floor": 0.50}),
         StrategyGenome.from_dict({**champ_dict, "chop14_th": 61.8, "chop14_dampen": 0.78, "adx14_th": 25.0, "adx14_boost": 0.15}),
         StrategyGenome.from_dict({
@@ -507,6 +509,7 @@ def evolve_asset_strategy(
             "meta_weight": 0.25,
             "moe_calm_boost": 0.12,
             "moe_stress_dampen": 0.85,
+            "pulse_ftd_boost": 0.20,
         }),
     ]
     pop: List[StrategyGenome] = [baseline_champ] + hybrids + seeds

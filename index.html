@@ -133,6 +133,14 @@
             <button class="seg-btn is-active" data-period="actual">실제 상장 구간</button>
             <button class="seg-btn" data-period="extended">16년 확장 (2010–2026)</button>
           </div>
+          <div class="seg-control" id="studio-window-toggle">
+            <button class="seg-btn" data-win="1M">1M</button>
+            <button class="seg-btn" data-win="3M">3M</button>
+            <button class="seg-btn" data-win="6M">6M</button>
+            <button class="seg-btn" data-win="1Y">1Y</button>
+            <button class="seg-btn" data-win="3Y">3Y</button>
+            <button class="seg-btn is-active" data-win="ALL">ALL</button>
+          </div>
           <div class="seg-control" id="studio-scale-toggle">
             <button class="seg-btn is-active" data-scale="logarithmic">로그 스케일</button>
             <button class="seg-btn" data-scale="linear">선형 스케일</button>
@@ -198,6 +206,35 @@
               <tbody></tbody>
             </table>
           </div>
+        </div>
+      </div>
+
+      <div class="card panel-block" style="margin-top: 20px;">
+        <div class="panel-header">
+          <div>
+            <h3>시그널(진입 트리거)별 실전 승률 · 손익비 자가 감사</h3>
+            <p class="muted-sm">진입 태그별 종료 거래 승률·손익비(Payoff)·기대값·평균 보유일 및 최근 180일 안정성 추적</p>
+          </div>
+          <div id="top-trigger-banner" class="badge-pill v-promoted">최고 신뢰 시그널 집계 중...</div>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table compact" id="trigger-audit-table">
+            <thead>
+              <tr>
+                <th>진입 시그널 태그</th>
+                <th class="num">체결 수</th>
+                <th class="num">승률</th>
+                <th class="num">평균 이익</th>
+                <th class="num">평균 손실</th>
+                <th class="num">손익비(Payoff)</th>
+                <th class="num">기대값</th>
+                <th class="num">평균 보유</th>
+                <th class="num">최근 180일</th>
+                <th>신뢰 등급</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
         </div>
       </div>
 
@@ -344,10 +381,66 @@
           <div id="port-alloc-bars" class="alloc-bars"></div>
         </div>
       </div>
+
+      <div class="card panel-block" style="margin-top: 20px;" id="inverse-lane-card">
+        <div class="panel-header">
+          <div>
+            <h3>🛡️ 별도 인버스 헷지 레인 (SQQQ · 코어 정배율 분리 장부)</h3>
+            <p class="muted-sm" id="inv-rule-summary">평소 98% BIL 현금 대기 · Dual Market Pulse CORRECTION + 실패반등 재이탈 + 3일 무진전 청산</p>
+          </div>
+          <span id="inv-status-badge" class="badge-pill v-kept">로딩 중...</span>
+        </div>
+        <div id="inv-kpi-strip" class="kpi-strip" style="margin-bottom: 14px;"></div>
+        <div class="table-wrap">
+          <table class="data-table compact" id="inv-trades-table">
+            <thead>
+              <tr>
+                <th>진입일</th>
+                <th>청산일</th>
+                <th class="num">진입가</th>
+                <th class="num">청산가</th>
+                <th class="num">보유일</th>
+                <th class="num">순손익</th>
+                <th>청산 사유</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
     </section>
 
     <!-- TAB 5: Audit & Methodology -->
     <section id="tab-audit" class="tab-panel">
+      <div class="card panel-block" style="margin-bottom: 20px;">
+        <div class="panel-header">
+          <div>
+            <h3>📡 전 종목 시그널 품질 운영 보고서 &amp; 외부 실전 연동 (Stance · Telegram)</h3>
+            <p class="muted-sm">5종목 16년 전체 종료 거래 기반 시그널 자가 감사 · 무백필 외부 리더보드 및 일간 브리핑 상태</p>
+          </div>
+          <span id="ops-top-badge" class="badge-pill v-promoted">집계 중...</span>
+        </div>
+        <div id="ops-integrations-strip" class="kpi-strip" style="margin-bottom: 14px;"></div>
+        <div class="table-wrap">
+          <table class="data-table compact" id="ops-trigger-table">
+            <thead>
+              <tr>
+                <th>전 종목 진입 시그널</th>
+                <th class="num">총 체결</th>
+                <th class="num">승률</th>
+                <th class="num">평균 이익</th>
+                <th class="num">평균 손실</th>
+                <th class="num">손익비</th>
+                <th class="num">기대값</th>
+                <th class="num">평균 보유</th>
+                <th>신뢰 등급</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+
       <div class="chart-grid-2">
         <div class="card panel-block">
           <div class="panel-header">

@@ -74,6 +74,7 @@ class StrategyGenome:
     meta_weight: float = 0.00          # Meta-Labeling bet-sizing strength (0.00..0.50; 0=neutral)
     moe_calm_boost: float = 0.00       # 2-Expert MoE Expert-A calm-bull compounding boost (0.00..0.25)
     moe_stress_dampen: float = 1.00    # 2-Expert MoE Expert-B volatile/transition haircut (0.60..1.00)
+    pulse_ftd_boost: float = 0.00      # Dual-Index Market Pulse Follow-Through Day bull acceleration (0.00..0.30)
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -125,6 +126,7 @@ class StrategyGenome:
             meta_weight=float(np.clip(self.meta_weight, 0.0, 0.50)),
             moe_calm_boost=float(np.clip(self.moe_calm_boost, 0.0, 0.25)),
             moe_stress_dampen=float(np.clip(self.moe_stress_dampen, 0.60, 1.00)),
+            pulse_ftd_boost=float(np.clip(self.pulse_ftd_boost, 0.0, 0.30)),
         )
 
 
@@ -276,6 +278,7 @@ def generate_artistic_weights(
     adx14_arr = feat["u_adx14"].to_numpy(dtype=float) if "u_adx14" in feat.columns else np.full(n, 20.0, dtype=float)
     pdi14_arr = feat["u_pdi14"].to_numpy(dtype=float) if "u_pdi14" in feat.columns else np.zeros(n, dtype=float)
     mdi14_arr = feat["u_mdi14"].to_numpy(dtype=float) if "u_mdi14" in feat.columns else np.zeros(n, dtype=float)
+    ftd_arr = feat["pulse_ftd_recent"].to_numpy(dtype=float) if "pulse_ftd_recent" in feat.columns else np.zeros(n, dtype=float)
     a_close = feat["a_close"].to_numpy(dtype=float)
     a_atr20 = feat["a_atr20_pct"].to_numpy(dtype=float)
 
@@ -331,6 +334,7 @@ def generate_artistic_weights(
     meta_w = g.meta_weight
     moe_calm = g.moe_calm_boost
     moe_stress = g.moe_stress_dampen
+    ftd_boost = g.pulse_ftd_boost
 
     for i in range(n):
         c = a_close[i]
@@ -509,6 +513,14 @@ def generate_artistic_weights(
                     target_w = 1.0
                 if not fast_mode:
                     reason_parts.append(f"강추세 ADX14({adx14:.0f})·DI+ 가속")
+
+            # Dual-Index Market Pulse Follow-Through Day (FTD) institutional recovery boost
+            if target_w > 0.0 and ftd_boost > 0.001 and ftd_arr[i] >= 1.0:
+                target_w += ftd_boost
+                if target_w > 1.0:
+                    target_w = 1.0
+                if not fast_mode:
+                    reason_parts.append("팔로스루(FTD) 기관복귀 가속")
 
             if has_ml and ml_w > 0.0 and target_w > 0.0:
                 ml_tilt = (mp - 0.50) * 2.0 * ml_w

@@ -35,6 +35,29 @@
   3. **국면별 2-Expert MoE + MAP-Elites 아카이브** ([`genome.py`](../src/usuk_quant/engine/genome.py), [`genetic_evolver.py`](../src/usuk_quant/evolution/genetic_evolver.py)): 강세 안정 전문가(`moe_calm_boost`)와 변동성 방어 전문가(`moe_stress_dampen`)를 ML 확률로 소프트 블렌딩하고, 세대마다 `Calm Elite × Stress Elite` 교배 수행.
   4. **드리프트 감지 적응형 세대 확장** ([`pipeline.py`](../src/usuk_quant/pipeline.py)): 변동성/백워데이션/Brier 드리프트 감지 시 진화 세대를 자동 확장(`+4`세대). IS 폴드 가중치는 2020~2021 과적합 방지를 위해 균형 다중사이클(`0.50 full + 0.35 mean + 0.15 min`) 유지.
 
+### 7. PRISM-INSIGHT 정밀 분석 기반 5대 클린룸 업그레이드
+- **결정**:
+  1. **Dual-Index O'Neil Market Pulse (`SPY+QQQ` 분산일·FTD)** ([`market_pulse.py`](../src/usuk_quant/indicators/market_pulse.py), [`genome.py`](../src/usuk_quant/engine/genome.py)): 5종목 16년·OOS 아블레이션에서 `CORRECTION` 감속(`M1~M3`)과 약세장 강제 FTD 진입(`M4~M5`)은 V자 반등 훼손으로 탈락했으나, **강세추세 내 Follow-Through Day 복귀 가속(`pulse_ftd_boost`)**은 16y CAGR(`+48.20%→+48.43%`), OOS CAGR(`+39.57%→+41.03%`), OOS MDD(`-69.63%→-69.29%`), OOS Calmar(`0.600→0.621`)를 동시 개선해 중립 기본값(`0.00`)으로 유전 진화에 정식 통합.
+  2. **별도 위기전용 인버스 헷지 레인 (`SQQQ` 코어 분리 장부)** ([`inverse_lane.py`](../src/usuk_quant/engine/inverse_lane.py)): 코어 정배율 계좌와 완전 분리. 평소 97.9% BIL 현금 대기 후 `Dual Pulse CORRECTION + VIX≥22 + QQQ<SMA50 + 10일선 실패반등 재이탈` 시에만 단기 진입하고 `3일 무진전 청산 · -10% 손절 · +28% 익절 · 최대 15일`로 운용 → 16년 순수현금 CAGR `+0.32%`(BIL `+1.76%`), OOS 순수 `+1.80%`(BIL `+5.81%`), 손익비 `4.89x`, 2020 `+43.7%`, 2022 `+27.7%` 달성.
+  3. **결정론적 시그널(트리거) 품질 자가 감사 & 대시보드 UX** ([`backtester.py`](../src/usuk_quant/engine/backtester.py), [`index.html`](../index.html), [`app.js`](../assets/app.js)): 진입 태그별 승률·손익비·기대값·평균 보유일·180일 안정성 집계, 차트 기간 필터(`1M/3M/6M/1Y/3Y/ALL`), 상단 Market Pulse 배지, 운영 보고서 패널 추가.
+  4. **`Stance` (`stance/1`) 무백필 외부 리더보드 연동** ([`stance_client.py`](../src/usuk_quant/execution/stance_client.py), [`sync_stance.py`](../scripts/sync_stance.py)): 증권사 키 없이 `TQQQ·SOXL` 목표 비중만 선언. `STANCE_API_KEY` 시크릿 등록 시 자동 가동.
+  5. **텔레그램 데일리 브리핑 & 가설 사전등록 레지스트리** ([`telegram_notifier.py`](../src/usuk_quant/execution/telegram_notifier.py), [`send_telegram_brief.py`](../scripts/send_telegram_brief.py), [`daily_evolve.yml`](../.github/workflows/daily_evolve.yml)): `TELEGRAM_BOT_TOKEN`·`TELEGRAM_CHAT_ID` 등록 시 자동 발송.
+
+---
+
+## Hypothesis Registry (가설 사전등록 · 실증 판정 원장)
+
+| ID | 날짜 | 가설 | 사전 통과 기준 | 16년 / OOS 실증 결과 | 판정 | 롤백 / 비고 |
+|---|---|---|---|---|---|---|
+| `H-2026-01` | 2026-12-25 | 자체 무누수 공포탐욕 극단반등(`C_FEAR_BOOST`) | 5종목 OOS Calmar·실상장 CAGR 개선 | OOS Calmar `0.527→0.570`, 5/5 실상장 CAGR ↑ | **ADOPTED** | `fg_fear_floor=0.0` |
+| `H-2026-02` | 2026-12-25 | 와치독·TV 11지표 중 `CHOP14` 감속 + `ADX14/DI+` 가속 | 5종목 OOS CAGR & Calmar 동시 개선 | OOS CAGR `+35.4%→+37.3%`, Calmar `0.549→0.568` (나머지 9종 탈락) | **ADOPTED** | `chop14_dampen=1.0, adx14_boost=0.0` |
+| `H-2026-03` | 2026-12-25 | 10일 손절생존 Meta-Labeler + Micro-GA + 2-Expert MoE | 5/5 ML ACTIVE (AUC ≥ 0.55) & TQQQ OOS 개선 | Meta AUC `0.729~0.755` (5/5 ACTIVE), TQQQ `+55.4%` 승격 | **ADOPTED** | `meta_weight=0.0, moe_calm_boost=0.0` |
+| `H-2026-04` | 2026-12-26 | Dual Market Pulse `CORRECTION` 비중 감속(`M1~M3`) | OOS Calmar ≥ `0.600` & OOS CAGR 유지 | OOS CAGR `+39.57%→+31.08%`, Calmar `0.600→0.481` | **REJECTED** | 기존 VIX/SMA200 방어와 중복, V자 반등 훼손 |
+| `H-2026-05` | 2026-12-26 | Dual Market Pulse 약세장 강제 FTD 진입(`M4~M5`) | OOS CAGR > `+39.57%` & MDD 악화 없음 | OOS CAGR `+39.57%→+37.99%`, MDD `-70.47%` | **REJECTED** | 하락장 실패 FTD 함정 |
+| `H-2026-06` | 2026-12-26 | Dual Market Pulse 강세추세 내 **FTD 복귀 가속(`M6`)** | 16y·OOS CAGR & Calmar 동시 개선 | 16y `+48.20%→+48.43%`, OOS `+39.57%→+41.03%`, MDD ↓, Calmar `0.600→0.621` | **ADOPTED** | `pulse_ftd_boost=0.0` |
+| `H-2026-07` | 2026-12-26 | 별도 `SQQQ` 인버스 단순 이탈 + 타이트 손절(`-5~6%`) | 16y·OOS 순수현금 CAGR > 0 & Payoff ≥ 2.0 | 10종 모두 16y `-5.2% ~ -11.9%` 손실 (3배 ETF 노이즈에 승률 14~21%) | **REJECTED** | 3x 인버스에 5~6% 손절은 QQQ 1.7% 반등에 털림 |
+| `H-2026-08` | 2026-12-26 | 별도 `SQQQ` **`CORRECTION + VIX≥22 + QQQ<SMA50 + 10일선 실패반등 재이탈` + 3일 무진전 청산** | 16y·OOS 순수 CAGR > 0, Payoff ≥ 2.0, 2020·2022 플러스 | 16y 순수 `+0.32%`(BIL `+1.76%`), OOS `+1.80%`(BIL `+5.81%`), Payoff `4.89x`, 2020 `+43.7%`, 2022 `+27.7%` (노출 `2.1%`, 14건) | **ADOPTED (SEPARATE SLEEVE)** | 코어 정배율과 완전 분리, 표본 14건 소규모 관측 병행 |
+
 ---
 
 ## Rejected (실험 후 폐기 — 재시도 금지)
@@ -48,7 +71,7 @@
 
 ### 3. 무조건적 상시 양방향 스위칭 (`TQQQ ↔ SQQQ` 100% 전환)
 - **실패 이유**: 일일 리셋 인버스 ETF의 구조적 음의 드리프트 + 강세장 중간 급락 시 V자 반등에 양방향 휩소(체감 6배 손실) + 런던장 시차·25bp 비용 누적.
-- **재도입 조건**: 3중 거시 하락 확정 조건 + 최대 30~50% 한도의 **조건부 위기 전용 헷지**만 `docs/CODEX_TASKS.md` Milestone 2로 별도 아블레이션 검증 후 검토.
+- **대안**: `H-2026-08` 별도 분리 장부(`inverse_lane.py`)로 평소 98% BIL 대기·극단 위기 실패반등 시에만 제한 운용.
 
 ### 4. 공포탐욕 단독 전략(`E_FG_ONLY`) & 크레딧 브레이크(`A_CREDIT_BRAKE`)
 - **실패 이유**: 16년 아블레이션 결과 `E_FG_ONLY`는 CAGR `+19.6%`(vs 기존 `+44.0%`), MDD `-82.7%`로 대폭 열위. `A_CREDIT_BRAKE`(`HYG/IEF` 하락 시 0.65x 감속)는 MDD를 소폭 줄이나 OOS CAGR(`+30.4% vs +34.1%`) 및 Calmar(`0.494 vs 0.527`)를 훼손해 폐기.
@@ -64,3 +87,7 @@
 7. **트레이딩뷰 `SuperTrend(10,3)` 하락 감속**: OOS CAGR `+30.9%`, OOS Calmar `0.509` (MDD 소폭 감소 대비 CAGR `-6.8%p` 과다 손실)
 8. **트레이딩뷰 `CMF(20) > +0.08` 자금유입 가속**: OOS CAGR `+34.4%`, OOS Calmar `0.532` (일봉 ETF 거래량 노이즈로 OOS Calmar 하락)
 9. **트레이딩뷰 `CMF(20) < -0.10` 자금이탈 감속**: OOS CAGR `+30.0%`, OOS Calmar `0.464` (강세장 눌림목 조기 축소)
+
+### 6. Market Pulse 조정장 감속(`M1~M3`) · 약세장 강제 FTD(`M4~M5`) · `SQQQ` 단순 이탈(-5~6% 손절)
+- **실패 이유**: `H-2026-04`, `H-2026-05`, `H-2026-07` 참조. 3x~5x 레버리지 ETF에서는 조정장 진입 후 비중을 추가로 깎으면 V자 반등을 놓쳐 OOS Calmar가 급락(`0.600→0.481`)하며, `SQQQ` 단순 이탈 + 5~6% 손절은 일간 노이즈로 승률이 14~21%에 그쳐 16년 누적 손실.
+

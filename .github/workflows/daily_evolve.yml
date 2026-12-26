@@ -75,3 +75,15 @@ jobs:
             git commit -m "chore(ai): daily US/UK ETF quant evolution & signal update ($(date -u +%Y-%m-%d))"
             git push
           fi
+
+      - name: Sync US target weights to Stance leaderboard (optional)
+        env:
+          STANCE_API_KEY: ${{ secrets.STANCE_API_KEY }}
+          STANCE_URL: ${{ vars.STANCE_URL }}
+        run: python scripts/sync_stance.py
+
+      - name: Send Telegram daily AI briefing (optional)
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python scripts/send_telegram_brief.py

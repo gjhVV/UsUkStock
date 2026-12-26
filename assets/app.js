@@ -5,6 +5,7 @@ const STATE = {
   scorecardMode: "actual",
   studioAsset: "TQQQ",
   studioPeriod: "actual",
+  studioWindow: "ALL",
   studioScale: "logarithmic",
   tradeFilter: "ALL",
   evoAsset: "TQQQ",
@@ -53,6 +54,7 @@ const GENOME_LABELS = {
   meta_weight: "Meta-Label 베팅조절 강도",
   moe_calm_boost: "MoE 강세전문가 가속",
   moe_stress_dampen: "MoE 방어전문가 감속배수",
+  pulse_ftd_boost: "Market Pulse FTD 복귀 가속",
 };
 
 const REGIME_KR = {
@@ -140,6 +142,14 @@ function wireEvents() {
     });
   });
 
+  document.querySelectorAll("#studio-window-toggle .seg-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      STATE.studioWindow = btn.dataset.win;
+      btn.parentElement.querySelectorAll(".seg-btn").forEach((b) => b.classList.toggle("is-active", b === btn));
+      renderStudio();
+    });
+  });
+
   document.querySelectorAll("#studio-scale-toggle .seg-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
       STATE.studioScale = btn.dataset.scale;
@@ -193,8 +203,15 @@ function renderMacroAndHero() {
   const fgBadge = fgVal !== undefined
     ? `<span class="macro-pill">공포탐욕<strong class="${fgCls}">${Number(fgVal).toFixed(0)}/100</strong></span>`
     : "";
+  const pulseLbl = mp.market_pulse_label;
+  const pulseMap = { UPTREND: ["🟢 상승추세", "pos"], UNDER_PRESSURE: ["🟡 매물압박", "warn"], CORRECTION: ["🔴 조정국면", "neg"] };
+  const [pTxt, pCls] = pulseMap[pulseLbl] || ["🟢 상승추세", "pos"];
+  const pulseBadge = pulseLbl
+    ? `<span class="macro-pill">Market Pulse<strong class="${pCls}">${pTxt} (DD ${mp.pulse_spy_dd ?? 0}/${mp.pulse_qqq_dd ?? 0})</strong></span>`
+    : "";
 
   document.getElementById("macro-pills").innerHTML = `
+    ${pulseBadge}
     <span class="macro-pill">VIX<strong>${mp.vix.toFixed(1)}</strong></span>
     <span class="macro-pill">VIX/VIX3M<strong class="${vtCls}">${mp.vix_term_ratio.toFixed(3)} (${vtState})</strong></span>
     <span class="macro-pill">US 10Y<strong>${mp.tnx_10y.toFixed(2)}%</strong></span>
@@ -411,19 +428,92 @@ function buildAssetPills() {
   });
 }
 
+function sliceSeriesByWindow(series, win) {
+  if (!win || win === "ALL" || !series.dates || series.dates.length < 3) return series;
+  const daysMap = { "1M": 31, "3M": 92, "6M": 183, "1Y": 365, "3Y": 1096 };
+  const lookbackDays = daysMap[win];
+  if (!lookbackDays) return series;
+  const endTs = new Date(series.dates[series.dates.length - 1]).getTime();
+  const cutoffTs = endTs - lookbackDays * 86400000;
+  let startIdx = series.dates.findIndex((d) => new Date(d).getTime() >= cutoffTs);
+  if (startIdx < 0) startIdx = 0;
+  if (startIdx >= series.dates.length - 2) startIdx = Math.max(0, series.dates.length - 5);
+
+  const reb = (arr) => {
+    const sl = arr.slice(startIdx);
+    const base = sl[0] > 1e-9 ? sl[0] : 1.0;
+    return sl.map((v) => +(v / base).toFixed(4));
+  };
+  return {
+    dates: series.dates.slice(startIdx),
+    price: series.price.slice(startIdx),
+    strategy: reb(series.strategy),
+    buy_and_hold: reb(series.buy_and_hold),
+    pure_cash: reb(series.pure_cash),
+    underlying: reb(series.underlying),
+    drawdown: series.drawdown.slice(startIdx),
+    bh_drawdown: series.bh_drawdown.slice(startIdx),
+    weight: series.weight.slice(startIdx),
+  };
+}
+
+function renderTriggerAudit(audit) {
+  const banner = document.getElementById("top-trigger-banner");
+  const tbody = document.querySelector("#trigger-audit-table tbody");
+  if (!tbody) return;
+  tbody.innerHTML = "";
+  const rows = audit?.entry_triggers || [];
+  if (!rows.length) {
+    if (banner) banner.textContent = "종료 거래 집계 대기";
+    tbody.innerHTML = `<tr><td colspan="10" class="muted" style="text-align:center;padding:14px;">집계 가능한 종료 거래가 없습니다.</td></tr>`;
+    return;
+  }
+  const top = audit.top_trusted_trigger;
+  if (banner && top) {
+    banner.textContent = `🏆 최고 신뢰: ${top.tag} (승률 ${top.win_rate_pct.toFixed(0)}% · 손익비 ${top.payoff_ratio.toFixed(2)} · 기대값 ${fmtPct(top.expectancy_pct, 1)})`;
+  }
+  const tierMap = {
+    HIGH_TRUST: ["⭐ HIGH TRUST", "v-promoted"],
+    WATCH: ["⚠️ WATCH", "v-rejected"],
+    NEUTRAL: ["NEUTRAL", "v-kept"],
+  };
+  rows.forEach((r) => {
+    const [tLbl, tCls] = tierMap[r.trust_tier] || tierMap.NEUTRAL;
+    const recTxt = r.recent_180d_count > 0 && r.recent_180d_win_rate_pct !== null
+      ? `${r.recent_180d_win_rate_pct.toFixed(0)}% (${r.recent_180d_count}건)`
+      : "—";
+    const tr = document.createElement("tr");
+    tr.innerHTML = `
+      <td class="mono"><strong>${r.tag}</strong></td>
+      <td class="num">${r.count}</td>
+      <td class="num ${r.win_rate_pct >= 50 ? "pos" : "neg"}">${r.win_rate_pct.toFixed(1)}%</td>
+      <td class="num pos">${fmtPct(r.avg_win_pct, 1)}</td>
+      <td class="num neg">${fmtPct(r.avg_loss_pct, 1)}</td>
+      <td class="num"><strong>${r.payoff_ratio.toFixed(2)}</strong></td>
+      <td class="num ${clsSign(r.expectancy_pct)}"><strong>${fmtPct(r.expectancy_pct, 1)}</strong></td>
+      <td class="num">${r.avg_hold_days.toFixed(0)}일</td>
+      <td class="num muted">${recTxt}</td>
+      <td><span class="badge-pill ${tCls}">${tLbl}</span></td>
+    `;
+    tbody.appendChild(tr);
+  });
+}
+
 function renderStudio() {
   const a = STATE.snapshot.assets[STATE.studioAsset];
   const spec = a.spec;
   const bt = STATE.studioPeriod === "actual" ? a.actual_backtest : a.extended_backtest;
   const m = bt.metrics;
-  const s = bt.series;
+  const s = sliceSeriesByWindow(bt.series, STATE.studioWindow);
 
   document.querySelectorAll("#studio-asset-pills .asset-pill").forEach((b) => {
     b.classList.toggle("is-active", b.dataset.key === STATE.studioAsset);
   });
 
+  const winStart = s.dates[0] || bt.start_date;
+  const winEnd = s.dates[s.dates.length - 1] || bt.end_date;
   document.getElementById("eq-chart-title").textContent =
-    `${spec.ticker} (${spec.display_name}) 누적 수익률 — ${bt.start_date} ~ ${bt.end_date}`;
+    `${spec.ticker} (${spec.display_name}) 누적 수익률 [${STATE.studioWindow}] — ${winStart} ~ ${winEnd}`;
 
   document.getElementById("studio-kpi-strip").innerHTML = `
     <div class="kpi-box">
@@ -516,8 +606,8 @@ function renderStudio() {
   const sellPts = new Array(s.dates.length).fill(null);
   const trimPts = new Array(s.dates.length).fill(null);
 
-  bt.markers.forEach((mk) => {
-    // Find nearest sampled date index
+  (bt.markers || []).forEach((mk) => {
+    if (mk.date < winStart || mk.date > winEnd) return;
     let idx = dateIndexMap.get(mk.date);
     if (idx === undefined) {
       idx = s.dates.findIndex((d) => d >= mk.date);
@@ -656,6 +746,7 @@ function renderStudio() {
     stBody.appendChild(tr);
   });
 
+  renderTriggerAudit(bt.trigger_audit);
   renderTradesTable();
 }
 
@@ -914,6 +1005,82 @@ function renderPortfolio() {
     `;
     allocWrap.appendChild(div);
   });
+
+  renderInverseLane();
+}
+
+function renderInverseLane() {
+  const inv = STATE.snapshot.inverse_lane;
+  const kpiWrap = document.getElementById("inv-kpi-strip");
+  const tbody = document.querySelector("#inv-trades-table tbody");
+  const badge = document.getElementById("inv-status-badge");
+  const ruleEl = document.getElementById("inv-rule-summary");
+  if (!kpiWrap || !tbody) return;
+
+  if (!inv || inv.status === "UNAVAILABLE") {
+    if (badge) badge.textContent = "UNAVAILABLE";
+    kpiWrap.innerHTML = `<div class="kpi-box"><span class="k-lbl">상태</span><span class="k-val muted">데이터 대기</span></div>`;
+    tbody.innerHTML = "";
+    return;
+  }
+
+  const m16 = inv.metrics_16y || {};
+  const moos = inv.metrics_oos || {};
+  const cr = inv.crisis_returns || {};
+  const live = inv.live || {};
+  if (ruleEl && inv.rule_summary) ruleEl.textContent = `${inv.rule_summary} · ${inv.sample_note || ""}`;
+  if (badge) {
+    badge.className = `badge-pill ${inv.status === "CRISIS_HEDGE_READY" ? "v-promoted" : "v-kept"}`;
+    badge.textContent = `${inv.status} · 스위치 ${live.switch_on ? "🚨 ON" : "🧊 OFF"}`;
+  }
+
+  kpiWrap.innerHTML = `
+    <div class="kpi-box">
+      <span class="k-lbl">오늘 SQQQ 헷지 비중</span>
+      <span class="k-val ${live.target_weight_pct > 0 ? "neg" : ""}">${Number(live.target_weight_pct || 0).toFixed(0)}%</span>
+      <span class="k-sub">${live.reason || ""}</span>
+    </div>
+    <div class="kpi-box">
+      <span class="k-lbl">16년 CAGR (BIL / 순수)</span>
+      <span class="k-val ${clsSign(m16.bil_cagr_pct)}">${fmtPct(m16.bil_cagr_pct, 2)}</span>
+      <span class="k-sub">순수현금 ${fmtPct(m16.pure_cash_cagr_pct, 2)} · 노출 ${Number(m16.exposure_pct || 0).toFixed(1)}%</span>
+    </div>
+    <div class="kpi-box">
+      <span class="k-lbl">최근 OOS CAGR (BIL / 순수)</span>
+      <span class="k-val ${clsSign(moos.bil_cagr_pct)}">${fmtPct(moos.bil_cagr_pct, 2)}</span>
+      <span class="k-sub">순수현금 ${fmtPct(moos.pure_cash_cagr_pct, 2)} · MDD ${fmtPct(moos.mdd_pct, 1, false)}</span>
+    </div>
+    <div class="kpi-box">
+      <span class="k-lbl">손익비(Payoff) / 승률</span>
+      <span class="k-val pos">${Number(m16.payoff_ratio || 0).toFixed(2)}x</span>
+      <span class="k-sub">총 ${m16.trade_count || 0}건 · 승률 ${Number(m16.win_rate_pct || 0).toFixed(1)}%</span>
+    </div>
+    <div class="kpi-box">
+      <span class="k-lbl">2020 코로나 / 2022 약세장</span>
+      <span class="k-val pos">${fmtPct(cr.covid_2020_pct, 1)} / ${fmtPct(cr.bear_2022_pct, 1)}</span>
+      <span class="k-sub">폭락장 전용 위기 방어 수익률</span>
+    </div>
+  `;
+
+  tbody.innerHTML = "";
+  const rows = inv.recent_trades || [];
+  if (!rows.length) {
+    tbody.innerHTML = `<tr><td colspan="7" class="muted" style="text-align:center;padding:14px;">체결 기록 없음</td></tr>`;
+    return;
+  }
+  rows.forEach((t) => {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `
+      <td class="mono">${t.entry_date}</td>
+      <td class="mono">${t.exit_date}</td>
+      <td class="num">$${fmtNum(t.entry_price, 2)}</td>
+      <td class="num">$${fmtNum(t.exit_price, 2)}</td>
+      <td class="num">${t.hold_days}일</td>
+      <td class="num ${clsSign(t.pnl_pct)}"><strong>${fmtPct(t.pnl_pct, 1)}</strong></td>
+      <td>${t.exit_reason}</td>
+    `;
+    tbody.appendChild(tr);
+  });
 }
 
 function renderKisPaper() {
@@ -993,7 +1160,69 @@ function renderKisPaper() {
   });
 }
 
+function renderOpsReport() {
+  const ops = STATE.snapshot.ops_report;
+  const badge = document.getElementById("ops-top-badge");
+  const intWrap = document.getElementById("ops-integrations-strip");
+  const tbody = document.querySelector("#ops-trigger-table tbody");
+  if (!ops || !tbody) return;
+
+  const top = ops.top_trusted_trigger;
+  if (badge && top) {
+    badge.textContent = `🏆 전 종목 최고 시그널: ${top.tag} (승률 ${top.win_rate_pct.toFixed(0)}% · 손익비 ${top.payoff_ratio.toFixed(2)})`;
+  }
+  const integ = ops.integrations || {};
+  if (intWrap) {
+    intWrap.innerHTML = `
+      <div class="kpi-box">
+        <span class="k-lbl">총 종료 거래 감사</span>
+        <span class="k-val">${ops.total_closed_trades || 0}건</span>
+        <span class="k-sub">5종목 16년 전체 결정론적 집계</span>
+      </div>
+      <div class="kpi-box">
+        <span class="k-lbl">Stance 무백필 리더보드</span>
+        <span class="k-val pos">${integ.stance_protocol || "stance/1"}</span>
+        <span class="k-sub">대상 ${(integ.stance_symbols || []).join("·")} · Secret <code>STANCE_API_KEY</code></span>
+      </div>
+      <div class="kpi-box">
+        <span class="k-lbl">텔레그램 데일리 브리핑</span>
+        <span class="k-val pos">${integ.telegram_brief_ready ? "READY" : "OFF"}</span>
+        <span class="k-sub">Secret <code>TELEGRAM_BOT_TOKEN</code>·<code>CHAT_ID</code></span>
+      </div>
+      <div class="kpi-box">
+        <span class="k-lbl">주의 관찰(WATCH) 시그널</span>
+        <span class="k-val ${(ops.watch_triggers || []).length ? "neg" : "pos"}">${(ops.watch_triggers || []).length}개</span>
+        <span class="k-sub">기대값 < 0% 시 자동 경고 표시</span>
+      </div>
+    `;
+  }
+
+  tbody.innerHTML = "";
+  const tierMap = {
+    HIGH_TRUST: ["⭐ HIGH TRUST", "v-promoted"],
+    WATCH: ["⚠️ WATCH", "v-rejected"],
+    NEUTRAL: ["NEUTRAL", "v-kept"],
+  };
+  (ops.entry_triggers || []).forEach((r) => {
+    const [tLbl, tCls] = tierMap[r.trust_tier] || tierMap.NEUTRAL;
+    const tr = document.createElement("tr");
+    tr.innerHTML = `
+      <td class="mono"><strong>${r.tag}</strong></td>
+      <td class="num">${r.count}</td>
+      <td class="num ${r.win_rate_pct >= 50 ? "pos" : "neg"}">${r.win_rate_pct.toFixed(1)}%</td>
+      <td class="num pos">${fmtPct(r.avg_win_pct, 1)}</td>
+      <td class="num neg">${fmtPct(r.avg_loss_pct, 1)}</td>
+      <td class="num"><strong>${r.payoff_ratio.toFixed(2)}</strong></td>
+      <td class="num ${clsSign(r.expectancy_pct)}"><strong>${fmtPct(r.expectancy_pct, 1)}</strong></td>
+      <td class="num">${r.avg_hold_days.toFixed(0)}일</td>
+      <td><span class="badge-pill ${tCls}">${tLbl}</span></td>
+    `;
+    tbody.appendChild(tr);
+  });
+}
+
 function renderAudit() {
+  renderOpsReport();
   const { meta, assets, signal_ledger_tail } = STATE.snapshot;
   const cBody = document.querySelector("#calib-table tbody");
   cBody.innerHTML = "";
