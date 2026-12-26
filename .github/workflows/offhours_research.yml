@@ -78,3 +78,9 @@ jobs:
             git pull --rebase origin main
             git push origin main
           fi
+
+      - name: Notify Telegram if research updated snapshot (optional)
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python scripts/send_telegram_brief.py

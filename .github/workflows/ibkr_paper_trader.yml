@@ -1,0 +1,70 @@
+name: IBKR Paper Auto-Trader (US + UK LSE All 5 ETFs)
+
+on:
+  schedule:
+    # UK LSE open session (08:15 UTC Mon-Fri -> QQQ5.L, SOXL.L, SMH3.L)
+    - cron: "15 8 * * 1-5"
+    # US NYSE/NASDAQ open session (14:45 UTC Mon-Fri -> TQQQ, SOXL)
+    - cron: "45 14 * * 1-5"
+  workflow_dispatch:
+    inputs:
+      market:
+        description: "실행 시장 (AUTO / ALL / US / UK)"
+        type: choice
+        default: "ALL"
+        options:
+          - AUTO
+          - ALL
+          - US
+          - UK
+
+permissions:
+  contents: write
+
+concurrency:
+  group: usuk-ibkr-paper-trader
+  cancel-in-progress: false
+
+jobs:
+  ibkr-paper-trade:
+    name: Session-Aware 5-Asset US+UK Paper Rebalance
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip setuptools wheel
+          pip install -r requirements.txt
+          pip install -e .
+
+      - name: Run 5-Asset US+UK IBKR Paper Rebalance
+        env:
+          IBKR_GATEWAY_URL: ${{ secrets.IBKR_GATEWAY_URL }}
+          IBKR_ACCOUNT_ID: ${{ secrets.IBKR_ACCOUNT_ID }}
+          IBKR_DRY_RUN: ${{ vars.IBKR_DRY_RUN || 'true' }}
+        run: |
+          MKT="${{ github.event.inputs.market || 'AUTO' }}"
+          python scripts/run_ibkr_paper.py --market "$MKT"
+
+      - name: Commit & push updated IBKR paper ledger
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/ibkr_paper_ledger.json
+          if git diff --cached --quiet; then
+            echo "No IBKR ledger changes."
+          else
+            git commit -m "chore(ibkr): update 5-asset US+UK paper ledger ($(date -u +%Y-%m-%d))"
+            git pull --rebase origin main
+            git push origin main
+          fi

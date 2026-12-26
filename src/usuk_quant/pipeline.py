@@ -27,6 +27,7 @@ from usuk_quant.evolution.genetic_evolver import (
     update_champion_registry,
 )
 from usuk_quant.evolution.ledger import record_daily_signals, record_evolution_run
+from usuk_quant.evolution.live_tracker import evaluate_forward_live_track_record
 from usuk_quant.evolution.ml_predictor import (
     MetaLabelReport,
     WalkForwardMLReport,
@@ -360,6 +361,7 @@ def run_full_pipeline(
     us_assets = [a for a in TARGET_ASSETS if a.market == "US"]
     uk_assets = [a for a in TARGET_ASSETS if a.market == "UK"]
     cash_df = raw_data["BIL"]
+    gold_df = raw_data.get("GLD")
 
     portfolios = {
         "master_us_uk": build_multi_asset_portfolio(
@@ -369,6 +371,16 @@ def run_full_pipeline(
             results_by_key=extended_results,
             features_by_key=features_by_key,
             cash_df=cash_df,
+        ),
+        "all_weather_macro": build_multi_asset_portfolio(
+            name="🌍 올웨더 매크로 분산 (US+UK 75% + 금 추세 GLD/BIL 25%)",
+            description="비상관 매크로 분산(H-2026-09): 코어 레버리지 최대 75% + 잔여/위험회피 자금을 금 추세(GLD>SMA100 & ROC20>0) 또는 초단기국채(BIL)로 동적 방어",
+            asset_specs=TARGET_ASSETS,
+            results_by_key=extended_results,
+            features_by_key=features_by_key,
+            cash_df=cash_df,
+            gold_df=gold_df,
+            core_equity_cap=0.75,
         ),
         "us_core": build_multi_asset_portfolio(
             name="미국장 핵심 3x 포트폴리오 (TQQQ + SOXL)",
@@ -429,6 +441,7 @@ def run_full_pipeline(
     }
 
     ledger_rows = record_daily_signals(today_signals)
+    forward_live = evaluate_forward_live_track_record(raw_data)
     evo_summary = {
         "market_date": market_date,
         "mode": "EVOLVE" if evolve else "DAILY_SIGNAL",
@@ -493,6 +506,7 @@ def run_full_pipeline(
         "portfolios": portfolios,
         "inverse_lane": inverse_lane,
         "ops_report": ops_report,
+        "forward_live": forward_live,
         "research_lab": research_lab,
         "evolution_history": evo_history[-30:][::-1],
         "signal_ledger_tail": ledger_rows[-50:][::-1],

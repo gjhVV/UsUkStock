@@ -88,14 +88,18 @@ function destroyChart(id) {
 
 async function init() {
   try {
-    const [resp, kisResp] = await Promise.all([
+    const [resp, kisResp, ibkrResp] = await Promise.all([
       fetch(`./data/dashboard_snapshot.json?t=${Date.now()}`),
       fetch(`./data/kis_paper_ledger.json?t=${Date.now()}`).catch(() => null),
+      fetch(`./data/ibkr_paper_ledger.json?t=${Date.now()}`).catch(() => null),
     ]);
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     STATE.snapshot = await resp.json();
     if (kisResp && kisResp.ok) {
       STATE.kisLedger = await kisResp.json().catch(() => null);
+    }
+    if (ibkrResp && ibkrResp.ok) {
+      STATE.ibkrLedger = await ibkrResp.json().catch(() => null);
     }
     wireEvents();
     renderAll();
@@ -410,6 +414,7 @@ function buildAssetPills() {
   portWrap.innerHTML = "";
   const portLabels = {
     master_us_uk: "🌐 US+UK 통합 5종목",
+    all_weather_macro: "🌍 올웨더 매크로 (Tech75+금25)",
     us_core: "🇺🇸 미국장 3x (TQQQ+SOXL)",
     uk_turbo_actual: "🇬🇧 영국장 실거래 (LSE)",
     uk_turbo_extended: "🇬🇧 영국장 16년 확장",
@@ -1069,8 +1074,12 @@ function renderPortfolio() {
   allocWrap.innerHTML = "";
   Object.entries(port.latest_allocation_pct || {}).forEach(([k, pct]) => {
     const assetObj = STATE.snapshot.assets[k];
-    const label = assetObj ? `${assetObj.spec.ticker} (${assetObj.spec.short_label})` : "💵 안전현금 / 미국 초단기국채 (BIL)";
-    const color = assetObj ? assetObj.spec.color : "#64748b";
+    const label = assetObj
+      ? `${assetObj.spec.ticker} (${assetObj.spec.short_label})`
+      : k === "GLD_GOLD"
+        ? "🥇 금 추세 방어 (GLD · 비상관 매크로)"
+        : "💵 안전현금 / 미국 초단기국채 (BIL)";
+    const color = assetObj ? assetObj.spec.color : k === "GLD_GOLD" ? "#f59e0b" : "#64748b";
     const amt = (cap * pct) / 100.0;
     const div = document.createElement("div");
     div.className = "alloc-row";
@@ -1163,7 +1172,58 @@ function renderInverseLane() {
   });
 }
 
+function renderIbkrPaper() {
+  const kpiEl = document.getElementById("ibkr-kpis");
+  const tbody = document.querySelector("#ibkr-holdings-table tbody");
+  if (!kpiEl || !tbody) return;
+
+  const { meta, assets, portfolios } = STATE.snapshot;
+  const ledger = STATE.ibkrLedger || { cash_usd: 100000, holdings: {}, history: [], mode: "DRY_RUN", slippage_summary: {} };
+  const holdings = ledger.holdings || {};
+  const cashUsd = Number(ledger.cash_usd || 0);
+  const targetAlloc = portfolios?.master_us_uk?.latest_allocation_pct || {};
+  const slip = ledger.slippage_summary || {};
+
+  let stockVal = 0;
+  meta.asset_order.forEach((key) => {
+    stockVal += Number(holdings[key] || 0) * Number(assets?.[key]?.live_signal?.close || 0);
+  });
+  const totalEq = Math.max(1e-9, cashUsd + stockVal);
+
+  kpiEl.innerHTML = `
+    <div class="stat-card"><div class="stat-lbl">IBKR 실행 모드</div><div class="stat-val">${ledger.mode || "DRY_RUN"}</div></div>
+    <div class="stat-card"><div class="stat-lbl">US+UK 총 평가자산</div><div class="stat-val mono pos">$${fmtNum(totalEq, 2)}</div></div>
+    <div class="stat-card"><div class="stat-lbl">USD 현금</div><div class="stat-val mono">$${fmtNum(cashUsd, 2)}</div></div>
+    <div class="stat-card"><div class="stat-lbl">평균 체결 슬리피지</div><div class="stat-val mono">${Number(slip.avg_slippage_bps || 0).toFixed(1)} bp</div></div>
+    <div class="stat-card"><div class="stat-lbl">US / UK 평균(bp)</div><div class="stat-val mono">${Number(slip.us_avg_bps || 0).toFixed(0)} / ${Number(slip.uk_avg_bps || 0).toFixed(0)}</div></div>
+    <div class="stat-card"><div class="stat-lbl">누적 체결 건수</div><div class="stat-val mono">${slip.total_fills || 0}건</div></div>
+  `;
+
+  tbody.innerHTML = "";
+  meta.asset_order.forEach((key) => {
+    const a = assets[key];
+    if (!a) return;
+    const px = Number(a.live_signal.close || 0);
+    const qty = Number(holdings[key] || 0);
+    const val = qty * px;
+    const curW = (val / totalEq) * 100.0;
+    const tgtW = Number(targetAlloc[key] ?? 0);
+    const tr = document.createElement("tr");
+    tr.innerHTML = `
+      <td class="mono" style="color:${a.spec.color}"><strong>${a.spec.ticker}</strong></td>
+      <td class="mono">${a.spec.market} · ${a.spec.exchange}</td>
+      <td class="num">$${fmtNum(px, 2)}</td>
+      <td class="num"><strong>${qty.toLocaleString("en-US")}</strong></td>
+      <td class="num">$${fmtNum(val, 2)}</td>
+      <td class="num">${curW.toFixed(1)}%</td>
+      <td class="num pos"><strong>${tgtW.toFixed(1)}%</strong></td>
+    `;
+    tbody.appendChild(tr);
+  });
+}
+
 function renderKisPaper() {
+  renderIbkrPaper();
   const { assets, portfolios } = STATE.snapshot;
   const ledger = STATE.kisLedger || { cash_usd: 100000, holdings: {}, history: [], mode: "DRY_RUN", last_updated: "" };
   const holdings = ledger.holdings || {};
@@ -1301,7 +1361,61 @@ function renderOpsReport() {
   });
 }
 
+function renderForwardLive() {
+  const fl = STATE.snapshot.forward_live;
+  const badge = document.getElementById("flive-stage-badge");
+  const kpiWrap = document.getElementById("flive-kpi-strip");
+  const tbody = document.querySelector("#flive-asset-table tbody");
+  if (!fl || !kpiWrap || !tbody) return;
+
+  if (badge) {
+    const cls = fl.stage === "OFFICIAL_VERIFIED" ? "v-promoted" : "v-kept";
+    badge.className = `badge-pill ${cls}`;
+    badge.textContent = `${fl.stage} · ${fl.recorded_days || 0} / ${fl.official_goal_days || 63} 거래일 (${Number(fl.milestone_progress_pct || 0).toFixed(1)}%)`;
+  }
+  const st = fl.stance_sync || {};
+  kpiWrap.innerHTML = `
+    <div class="kpi-box">
+      <span class="k-lbl">63거래일 공식 검증 진척도</span>
+      <span class="k-val">${fl.recorded_days || 0} / ${fl.official_goal_days || 63}일</span>
+      <span class="k-sub">최초 봉인 ${fl.first_signal_date || "—"} · 채점 ${fl.graded_forward_days || 0}일</span>
+    </div>
+    <div class="kpi-box">
+      <span class="k-lbl">라이브 누적 수익률 vs B&amp;H</span>
+      <span class="k-val ${clsSign(fl.portfolio_cum_return_pct)}">${fmtPct(fl.portfolio_cum_return_pct, 2)}</span>
+      <span class="k-sub">B&amp;H ${fmtPct(fl.portfolio_bh_return_pct, 2)} · 알파 ${fmtPct(fl.portfolio_alpha_pct, 2)}p</span>
+    </div>
+    <div class="kpi-box">
+      <span class="k-lbl">라이브 방향 적중률 / MDD</span>
+      <span class="k-val">${Number(fl.overall_hit_rate_pct || 0).toFixed(1)}%</span>
+      <span class="k-sub">실전 MDD ${fmtPct(fl.portfolio_mdd_pct, 2, false)}</span>
+    </div>
+    <div class="kpi-box">
+      <span class="k-lbl">Stance 외부 봉인 상태</span>
+      <span class="k-val pos">${st.mode || "READY"}</span>
+      <span class="k-sub">누적 선언 ${st.total_declarations || 0}건 · 최근 ${st.last_market_date || "—"}</span>
+    </div>
+  `;
+
+  tbody.innerHTML = "";
+  Object.entries(fl.per_asset || {}).forEach(([k, stAsset]) => {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `
+      <td class="mono"><strong>${stAsset.ticker || k}</strong></td>
+      <td class="num">${stAsset.signal_days}일</td>
+      <td class="num">${stAsset.graded_days}일</td>
+      <td class="num ${clsSign(stAsset.cum_return_pct)}"><strong>${fmtPct(stAsset.cum_return_pct, 2)}</strong></td>
+      <td class="num ${clsSign(stAsset.bh_return_pct)}">${fmtPct(stAsset.bh_return_pct, 2)}</td>
+      <td class="num ${clsSign(stAsset.alpha_pct)}"><strong>${fmtPct(stAsset.alpha_pct, 2)}p</strong></td>
+      <td class="num">${Number(stAsset.hit_rate_pct || 0).toFixed(1)}%</td>
+      <td class="num">${Number(stAsset.avg_weight_pct || 0).toFixed(0)}%</td>
+    `;
+    tbody.appendChild(tr);
+  });
+}
+
 function renderAudit() {
+  renderForwardLive();
   renderOpsReport();
   const { meta, assets, signal_ledger_tail } = STATE.snapshot;
   const cBody = document.querySelector("#calib-table tbody");

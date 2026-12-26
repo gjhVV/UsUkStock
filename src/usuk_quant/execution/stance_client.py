@@ -114,7 +114,7 @@ def sync_snapshot_to_stance(
     key = (api_key if api_key is not None else os.environ.get("STANCE_API_KEY", "")).strip()
 
     if dry_run or not key:
-        return {
+        res = {
             "mode": "DRY_RUN",
             "market_date": market_date,
             "url": url,
@@ -130,6 +130,8 @@ def sync_snapshot_to_stance(
                 for sym, w, r in targets
             ],
         }
+        _record_stance_ledger(snapshot_path.parent / "stance_ledger.json", res)
+        return res
 
     client = StanceClient(url, key)
     portfolio = client.get_portfolio()
@@ -158,9 +160,38 @@ def sync_snapshot_to_stance(
         res = client.declare_hold(next_seq, reason=f"[{market_date}] US target weights unchanged")
         verdicts.append({"seq": next_seq, "kind": "hold", "verdict": res})
 
-    return {
+    out = {
         "mode": "LIVE",
         "market_date": market_date,
         "url": url,
         "verdicts": verdicts,
     }
+    _record_stance_ledger(snapshot_path.parent / "stance_ledger.json", out)
+    return out
+
+
+def _record_stance_ledger(ledger_path: Path, sync_result: Dict[str, Any]) -> None:
+    """Persist lightweight Stance sync metadata (never stores API keys)."""
+    from datetime import datetime, timezone
+
+    prev_total = 0
+    if ledger_path.exists():
+        try:
+            old = json.loads(ledger_path.read_text(encoding="utf-8"))
+            prev_total = int(old.get("total_declarations", 0))
+        except Exception:
+            prev_total = 0
+
+    added = len(sync_result.get("verdicts") or []) if sync_result.get("mode") == "LIVE" else 0
+    payload = {
+        "mode": sync_result.get("mode", "DRY_RUN"),
+        "url": sync_result.get("url", DEFAULT_STANCE_URL),
+        "last_market_date": sync_result.get("market_date", ""),
+        "last_sync": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "total_declarations": prev_total + added,
+    }
+    try:
+        ledger_path.parent.mkdir(parents=True, exist_ok=True)
+        ledger_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    except Exception:
+        pass
