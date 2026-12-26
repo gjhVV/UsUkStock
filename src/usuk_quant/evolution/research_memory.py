@@ -234,13 +234,32 @@ def summarize_research_memory(
             "arm": r.get("arm", ""),
             "arm_label": RESEARCH_ARMS.get(str(r.get("arm", "")), {}).get("label", r.get("arm", "")),
             "oos_cagr_pct": r.get("oos_cagr_pct", 0.0),
+            "oos_mdd_pct": r.get("oos_mdd_pct", 0.0),
             "oos_calmar": r.get("oos_calmar", 0.0),
             "oos_calmar_delta": r.get("oos_calmar_delta", 0.0),
             "deflated_hurdle": r.get("deflated_hurdle", 0.02),
             "verdict": r.get("verdict", "KEPT_CHAMPION"),
+            "genome_hash": r.get("genome_hash", ""),
         }
-        for r in memory_rows[-20:][::-1]
+        for r in memory_rows[-60:][::-1]
     ]
+
+    promotions_log = [
+        {
+            "timestamp_utc": r.get("timestamp_utc", ""),
+            "asset_key": r.get("asset_key", ""),
+            "arm": r.get("arm", ""),
+            "arm_label": RESEARCH_ARMS.get(str(r.get("arm", "")), {}).get("label", r.get("arm", "")),
+            "oos_cagr_pct": r.get("oos_cagr_pct", 0.0),
+            "oos_mdd_pct": r.get("oos_mdd_pct", 0.0),
+            "oos_calmar": r.get("oos_calmar", 0.0),
+            "oos_calmar_delta": r.get("oos_calmar_delta", 0.0),
+            "deflated_hurdle": r.get("deflated_hurdle", 0.02),
+            "genome_hash": r.get("genome_hash", ""),
+        }
+        for r in memory_rows
+        if r.get("verdict") == "PROMOTED"
+    ][::-1]
 
     return {
         "total_rounds": total_rounds,
@@ -248,5 +267,6 @@ def summarize_research_memory(
         "unique_genomes_tested": unique_hashes,
         "arm_leaderboard": leaderboard,
         "per_asset_status": hurdle_by_asset,
+        "promotions_log": promotions_log[:30],
         "recent_rounds": recent,
     }

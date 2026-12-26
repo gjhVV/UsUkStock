@@ -73,7 +73,8 @@ jobs:
             echo "No snapshot changes to commit."
           else
             git commit -m "chore(ai): daily US/UK ETF quant evolution & signal update ($(date -u +%Y-%m-%d))"
-            git push
+            git pull --rebase origin main
+            git push origin main
           fi
 
       - name: Sync US target weights to Stance leaderboard (optional)

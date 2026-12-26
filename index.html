@@ -59,6 +59,9 @@
       <button class="tab-btn" role="tab" data-tab="evolution" aria-selected="false">
         🧬 AI 자가진화 &amp; ML 랩
       </button>
+      <button class="tab-btn" role="tab" data-tab="research" aria-selected="false">
+        🧠 무한 연구·자기학습
+      </button>
       <button class="tab-btn" role="tab" data-tab="portfolio" aria-selected="false">
         🌐 US+UK 포트폴리오 &amp; 시뮬레이터
       </button>
@@ -340,53 +343,157 @@
           </div>
         </div>
       </div>
+    </section>
 
-      <div class="card panel-block" style="margin-top: 20px;" id="research-lab-card">
+    <!-- TAB 3.5: Dedicated 24/7 Infinite Research & Self-Learning Lab -->
+    <section id="tab-research" class="tab-panel">
+      <div class="section-head">
+        <div>
+          <h2>🧠 24/7 무한 연구 · 자기학습 연구실 (MarketClock × UCB1 × Deflated OOS)</h2>
+          <p class="section-desc" id="rlab-clock-desc">영국 LSE · 미국 정규장 중 연구 엔진 100% 정지(TRADE_ONLY) · 장외·주말 자동 탐색 및 학습 메모리 누적</p>
+        </div>
+        <span id="rlab-mode-badge" class="badge-pill v-promoted">모드 확인 중...</span>
+      </div>
+
+      <div id="rlab-kpi-strip" class="kpi-strip"></div>
+
+      <div class="chart-grid-2" style="margin-top: 18px;">
+        <div class="card chart-card">
+          <div class="panel-header">
+            <div>
+              <h3>UCB1 연구 전략(Arm) 자가학습 점수 분포</h3>
+              <p class="muted-sm">과거 OOS Calmar 개선 실적이 높은 전략 블록에 다음 탐색 예산을 자동 집중</p>
+            </div>
+          </div>
+          <div class="chart-box"><canvas id="chart-rlab-arms"></canvas></div>
+        </div>
+
+        <div class="card chart-card">
+          <div class="panel-header">
+            <div>
+              <h3>누적 자율 연구 OOS Calmar 궤적 (★ = 신규 승격 돌파)</h3>
+              <p class="muted-sm">시간순 실험 기록과 Deflated OOS 허들을 돌파해 Champion에 오른 전략 표시</p>
+            </div>
+          </div>
+          <div class="chart-box"><canvas id="chart-rlab-timeline"></canvas></div>
+        </div>
+      </div>
+
+      <div class="chart-grid-2" style="margin-top: 20px;">
+        <div class="card panel-block">
+          <div class="panel-header">
+            <div>
+              <h3>🏆 자율 연구 신규 Champion 승격 돌파 기록</h3>
+              <p class="muted-sm">다중검정 방어막(Deflated OOS 허들)을 돌파해 실제 매매 전략으로 채택된 성과</p>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table compact" id="rlab-promos-table">
+              <thead>
+                <tr>
+                  <th>시각 (UTC)</th>
+                  <th>종목</th>
+                  <th>돌파 Arm</th>
+                  <th class="num">OOS CAGR</th>
+                  <th class="num">OOS Calmar</th>
+                  <th class="num">ΔCalmar</th>
+                  <th>유전자 ID</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card panel-block">
+          <div class="panel-header">
+            <div>
+              <h3>종목별 자기학습 현황 &amp; 다음 탐색 계획</h3>
+              <p class="muted-sm">누적 시행이 늘수록 승격 허들이 자동 상향되며, UCB1이 다음 연구 블록을 선택합니다</p>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table compact" id="rlab-asset-table">
+              <thead>
+                <tr>
+                  <th>종목</th>
+                  <th class="num">활성 Ver</th>
+                  <th class="num">현재 OOS</th>
+                  <th class="num">누적 실험</th>
+                  <th class="num">승격 허들</th>
+                  <th>다음 추천 Arm (UCB1)</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <div class="card panel-block" style="margin-top: 20px;">
         <div class="panel-header">
           <div>
-            <h3>🧠 24/7 장외·주말 자율 연구실 (MarketClock × UCB1 자가학습 메모리)</h3>
-            <p class="muted-sm" id="rlab-clock-desc">영국 LSE · 미국 정규장 중 연구 엔진 100% 정지(TRADE_ONLY) · 장외/주말 자동 UCB1 탐색 &amp; Deflated OOS 과적합 방어</p>
+            <h3>UCB1 연구 전략(Arm)별 학습 랭킹</h3>
+            <p class="muted-sm">7개 응집 연구 블록별 누적 탐색 횟수, OOS 개선율, 평균 ΔCalmar 및 승격 횟수</p>
           </div>
-          <span id="rlab-mode-badge" class="badge-pill v-promoted">모드 확인 중...</span>
         </div>
-        <div id="rlab-kpi-strip" class="kpi-strip" style="margin-bottom: 16px;"></div>
-        <div class="chart-grid-2">
+        <div class="table-wrap">
+          <table class="data-table compact" id="rlab-arm-table">
+            <thead>
+              <tr>
+                <th>연구 전략 (Arm)</th>
+                <th class="num">탐색 수</th>
+                <th class="num">OOS 개선율</th>
+                <th class="num">평균 ΔCalmar</th>
+                <th class="num">승격</th>
+                <th class="num">UCB1 점수</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card panel-block" style="margin-top: 20px;">
+        <div class="panel-header">
           <div>
-            <h4 class="sub-head" style="margin-top:0;">UCB1 연구 전략(Arm) 자가학습 랭킹</h4>
-            <div class="table-wrap">
-              <table class="data-table compact" id="rlab-arm-table">
-                <thead>
-                  <tr>
-                    <th>연구 전략 (Arm)</th>
-                    <th class="num">탐색 수</th>
-                    <th class="num">OOS 개선율</th>
-                    <th class="num">평균 ΔCalmar</th>
-                    <th class="num">승격</th>
-                    <th class="num">UCB1 점수</th>
-                  </tr>
-                </thead>
-                <tbody></tbody>
-              </table>
+            <h3>전체 자율 연구 실험 원장 (research_memory.jsonl)</h3>
+            <p class="muted-sm">평일 장외(09:30·13:30 KST) 및 주말 매 4시간마다 자동 누적되는 전체 실험 로그</p>
+          </div>
+          <div class="toolbar-right" style="gap:8px;">
+            <div class="seg-control" id="rlab-asset-filter">
+              <button class="seg-btn is-active" data-asset="ALL">전종목</button>
+              <button class="seg-btn" data-asset="TQQQ">TQQQ</button>
+              <button class="seg-btn" data-asset="SOXL">SOXL</button>
+              <button class="seg-btn" data-asset="QQQ5_L">QQQ5.L</button>
+              <button class="seg-btn" data-asset="SOXL4_L">SOXL4x</button>
+              <button class="seg-btn" data-asset="SMH3_L">SMH3.L</button>
+            </div>
+            <div class="seg-control" id="rlab-verdict-filter">
+              <button class="seg-btn is-active" data-verdict="ALL">전체</button>
+              <button class="seg-btn" data-verdict="PROMOTED">🏆 승격</button>
+              <button class="seg-btn" data-verdict="KEPT_CHAMPION">유지</button>
+              <button class="seg-btn" data-verdict="REJECTED_GUARDRAIL">차단</button>
             </div>
           </div>
-          <div>
-            <h4 class="sub-head" style="margin-top:0;">최근 자율 연구 라운드 기록 (research_memory.jsonl)</h4>
-            <div class="table-wrap scroll-y">
-              <table class="data-table compact" id="rlab-rounds-table">
-                <thead>
-                  <tr>
-                    <th>UTC 시각</th>
-                    <th>종목</th>
-                    <th>선택 Arm</th>
-                    <th class="num">OOS CAGR</th>
-                    <th class="num">ΔCalmar</th>
-                    <th>판정</th>
-                  </tr>
-                </thead>
-                <tbody></tbody>
-              </table>
-            </div>
-          </div>
+        </div>
+        <div class="table-wrap scroll-y">
+          <table class="data-table compact" id="rlab-rounds-table">
+            <thead>
+              <tr>
+                <th>UTC 시각</th>
+                <th>종목</th>
+                <th>선택 Arm</th>
+                <th class="num">OOS CAGR</th>
+                <th class="num">OOS MDD</th>
+                <th class="num">OOS Calmar</th>
+                <th class="num">ΔCalmar</th>
+                <th class="num">허들</th>
+                <th>판정</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
         </div>
       </div>
     </section>

@@ -122,6 +122,7 @@ function wireEvents() {
       });
       if (tab === "studio") renderStudio();
       if (tab === "evolution") renderEvolution();
+      if (tab === "research") renderResearchLab();
       if (tab === "portfolio") renderPortfolio();
       if (tab === "kis") renderKisPaper();
       if (tab === "audit") renderAudit();
@@ -170,6 +171,23 @@ function wireEvents() {
     });
   });
 
+  // Research Lab filters
+  document.querySelectorAll("#rlab-asset-filter .seg-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      STATE.rlabAssetFilter = btn.dataset.asset;
+      btn.parentElement.querySelectorAll(".seg-btn").forEach((b) => b.classList.toggle("is-active", b === btn));
+      renderResearchRoundsTable();
+    });
+  });
+
+  document.querySelectorAll("#rlab-verdict-filter .seg-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      STATE.rlabVerdictFilter = btn.dataset.verdict;
+      btn.parentElement.querySelectorAll(".seg-btn").forEach((b) => b.classList.toggle("is-active", b === btn));
+      renderResearchRoundsTable();
+    });
+  });
+
   // Portfolio simulator inputs
   document.getElementById("sim-capital").addEventListener("input", (e) => {
     STATE.simCapital = Math.max(100, Number(e.target.value) || 10000);
@@ -191,7 +209,7 @@ function renderAll() {
 }
 
 function renderMacroAndHero() {
-  const { meta, assets, portfolios } = STATE.snapshot;
+  const { meta, assets, portfolios, research_lab } = STATE.snapshot;
   const mp = meta.macro_pulse;
   document.getElementById("meta-market-date").textContent = `기준일 ${meta.market_date} · ${meta.evolution_mode}`;
 
@@ -214,7 +232,12 @@ function renderMacroAndHero() {
     ? `<span class="macro-pill">Market Pulse<strong class="${pCls}">${pTxt} (DD ${mp.pulse_spy_dd ?? 0}/${mp.pulse_qqq_dd ?? 0})</strong></span>`
     : "";
 
+  const rlabBadge = research_lab
+    ? `<span class="macro-pill" id="pill-research-jump" style="cursor:pointer;" title="무한 연구·자기학습 탭으로 이동">🧠 24/7 연구실<strong class="pos">${research_lab.total_rounds || 0}실험 · ${research_lab.total_promotions || 0}승격</strong></span>`
+    : "";
+
   document.getElementById("macro-pills").innerHTML = `
+    ${rlabBadge}
     ${pulseBadge}
     <span class="macro-pill">VIX<strong>${mp.vix.toFixed(1)}</strong></span>
     <span class="macro-pill">VIX/VIX3M<strong class="${vtCls}">${mp.vix_term_ratio.toFixed(3)} (${vtState})</strong></span>
@@ -225,6 +248,13 @@ function renderMacroAndHero() {
     ${fgBadge}
     ${phBadge}
   `;
+
+  const jumpPill = document.getElementById("pill-research-jump");
+  if (jumpPill) {
+    jumpPill.addEventListener("click", () => {
+      document.querySelector('.tab-btn[data-tab="research"]')?.click();
+    });
+  }
 
   // Hero KPIs
   const order = meta.asset_order;
@@ -917,55 +947,179 @@ function renderEvolution() {
     `;
     ehBody.appendChild(tr);
   });
-
-  renderResearchLab();
 }
 
 function renderResearchLab() {
   const lab = STATE.snapshot.research_lab;
+  const { meta, assets } = STATE.snapshot;
   const kpiWrap = document.getElementById("rlab-kpi-strip");
   const armBody = document.querySelector("#rlab-arm-table tbody");
-  const rndBody = document.querySelector("#rlab-rounds-table tbody");
+  const promoBody = document.querySelector("#rlab-promos-table tbody");
+  const assetBody = document.querySelector("#rlab-asset-table tbody");
   const badge = document.getElementById("rlab-mode-badge");
   const desc = document.getElementById("rlab-clock-desc");
-  if (!lab || !kpiWrap || !armBody || !rndBody) return;
+  if (!lab || !kpiWrap || !armBody) return;
 
   const clk = lab.market_clock || {};
   const isTradeOnly = clk.mode === "TRADE_ONLY";
   if (badge) {
     badge.className = `badge-pill ${isTradeOnly ? "v-kept" : "v-promoted"}`;
-    badge.textContent = isTradeOnly ? "🟢 TRADE_ONLY (장중 연구정지)" : "🟣 RESEARCH_LOOP (장외 자율연구)";
+    badge.textContent = isTradeOnly ? "🟢 TRADE_ONLY (장중 연구정지)" : "🟣 RESEARCH_LOOP (장외·주말 자율연구)";
   }
   if (desc && clk.reason) {
-    desc.textContent = `${clk.reason} · ${clk.next_transition_hint || ""}`;
+    desc.textContent = `${clk.reason} · ${clk.kst_iso || ""} · ${clk.next_transition_hint || ""}`;
   }
 
-  const assetSt = (lab.per_asset_status || {})[STATE.evoAsset] || {};
+  const arms = lab.arm_leaderboard || [];
+  const topArm = arms[0];
+  const promos = lab.promotions_log || [];
+  const topPromo = promos.length
+    ? promos.reduce((best, p) => (Number(p.oos_calmar || 0) > Number(best.oos_calmar || 0) ? p : best), promos[0])
+    : null;
+
   kpiWrap.innerHTML = `
     <div class="kpi-box">
-      <span class="k-lbl">누적 자율 연구 라운드</span>
-      <span class="k-val">${lab.total_rounds || 0}회</span>
-      <span class="k-sub">고유 유전자 ${lab.unique_genomes_tested || 0}종 검증</span>
+      <span class="k-lbl">누적 자율 연구 실험</span>
+      <span class="k-val">${lab.total_rounds || 0}건</span>
+      <span class="k-sub">고유 유전자 ${lab.unique_genomes_tested || 0}종 검증 완료</span>
     </div>
     <div class="kpi-box">
-      <span class="k-lbl">Deflated OOS 승격 달성</span>
+      <span class="k-lbl">Deflated OOS 승격 돌파</span>
       <span class="k-val pos">${lab.total_promotions || 0}회</span>
-      <span class="k-sub">다중검정 과적합 방어막 적용</span>
+      <span class="k-sub">다중검정 과적합 방어막 통과분만 반영</span>
     </div>
     <div class="kpi-box">
-      <span class="k-lbl">${STATE.evoAsset} 현재 승격 허들</span>
-      <span class="k-val">+${Number(assetSt.deflated_calmar_hurdle || 0.02).toFixed(3)}</span>
-      <span class="k-sub">누적 시행 ${assetSt.trials || 0}회 기준 자동 상향</span>
+      <span class="k-lbl">최고 OOS 돌파 성과</span>
+      <span class="k-val pos">${topPromo ? `${topPromo.asset_key} ${fmtPct(topPromo.oos_cagr_pct, 1)}` : "탐색 중"}</span>
+      <span class="k-sub">${topPromo ? `Calmar ${Number(topPromo.oos_calmar).toFixed(3)} (Δ+${Number(topPromo.oos_calmar_delta).toFixed(3)})` : "첫 승격 대기"}</span>
     </div>
     <div class="kpi-box">
-      <span class="k-lbl">${STATE.evoAsset} 다음 추천 Arm</span>
-      <span class="k-val" style="font-size:0.95rem">${assetSt.next_arm_label || "UCB1 자동선택"}</span>
-      <span class="k-sub">UCB1 ${Number(assetSt.next_arm_ucb || 0).toFixed(2)} · 스케줄 평일 장외·주말 4h</span>
+      <span class="k-lbl">UCB1 최우선 추천 Arm</span>
+      <span class="k-val" style="font-size:0.95rem">${topArm ? topArm.label : "—"}</span>
+      <span class="k-sub">${topArm ? `UCB1 ${topArm.ucb_score.toFixed(2)} · 탐색 ${topArm.trials}회` : ""}</span>
+    </div>
+    <div class="kpi-box">
+      <span class="k-lbl">자동 연구 스케줄</span>
+      <span class="k-val" style="font-size:0.95rem">평일 장외 · 주말 4h</span>
+      <span class="k-sub">LSE·NY 장중 자동 정지 (유지비 $0)</span>
     </div>
   `;
 
+  // Chart 1: UCB1 Arm Learning Bar Chart
+  destroyChart("rlabArms");
+  const armCanvas = document.getElementById("chart-rlab-arms");
+  if (armCanvas && arms.length) {
+    STATE.charts.rlabArms = new Chart(armCanvas, {
+      type: "bar",
+      data: {
+        labels: arms.map((a) => `${a.label} (${a.trials}회)`),
+        datasets: [
+          {
+            label: "UCB1 학습 우선순위 점수",
+            data: arms.map((a) => a.ucb_score),
+            backgroundColor: arms.map((a) => (a.promotions > 0 ? "rgba(52, 211, 153, 0.78)" : "rgba(56, 189, 248, 0.65)")),
+            borderRadius: 6,
+          },
+        ],
+      },
+      options: {
+        indexAxis: "y",
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: { legend: { display: false } },
+        scales: {
+          x: { ticks: { color: "#94a3b8" }, grid: { color: "rgba(148,163,184,0.08)" } },
+          y: { ticks: { color: "#e2e8f0", font: { size: 11 } }, grid: { display: false } },
+        },
+      },
+    });
+  }
+
+  // Chart 2: Chronological OOS Calmar Timeline (with PROMOTED stars)
+  destroyChart("rlabTimeline");
+  const tlCanvas = document.getElementById("chart-rlab-timeline");
+  const chrono = (lab.recent_rounds || []).slice().reverse();
+  if (tlCanvas && chrono.length) {
+    STATE.charts.rlabTimeline = new Chart(tlCanvas, {
+      type: "line",
+      data: {
+        labels: chrono.map((r, idx) => `#${idx + 1} ${r.asset_key}`),
+        datasets: [
+          {
+            label: "실험 OOS Calmar",
+            data: chrono.map((r) => Number(r.oos_calmar || 0)),
+            borderColor: "#38bdf8",
+            backgroundColor: "rgba(56, 189, 248, 0.14)",
+            borderWidth: 1.8,
+            pointRadius: 3.5,
+            pointBackgroundColor: chrono.map((r) =>
+              r.verdict === "PROMOTED" ? "#34d399" : r.verdict === "REJECTED_GUARDRAIL" ? "#fb7185" : "#94a3b8"
+            ),
+            fill: true,
+            tension: 0.2,
+          },
+          {
+            label: "🏆 신규 Champion 승격 (PROMOTED)",
+            data: chrono.map((r) => (r.verdict === "PROMOTED" ? Number(r.oos_calmar || 0) : null)),
+            showLine: false,
+            pointStyle: "star",
+            pointRadius: 9,
+            pointBackgroundColor: "#34d399",
+            pointBorderColor: "#064e3b",
+            borderWidth: 2,
+          },
+        ],
+      },
+      options: baseChartOptions({ yScale: "linear" }),
+    });
+  }
+
+  // Promotions Breakthrough Table
+  if (promoBody) {
+    promoBody.innerHTML = "";
+    if (!promos.length) {
+      promoBody.innerHTML = `<tr><td colspan="7" class="muted" style="text-align:center;padding:14px;">아직 Deflated OOS 허들을 돌파한 승격 기록이 없습니다.</td></tr>`;
+    } else {
+      promos.forEach((p) => {
+        const tr = document.createElement("tr");
+        tr.innerHTML = `
+          <td class="mono muted">${(p.timestamp_utc || "").slice(5, 16).replace("T", " ")}</td>
+          <td class="mono"><strong>${p.asset_key}</strong></td>
+          <td><strong>${p.arm_label || p.arm}</strong></td>
+          <td class="num pos"><strong>${fmtPct(p.oos_cagr_pct, 1)}</strong></td>
+          <td class="num pos"><strong>${Number(p.oos_calmar || 0).toFixed(3)}</strong></td>
+          <td class="num pos">+${Number(p.oos_calmar_delta || 0).toFixed(3)}</td>
+          <td class="mono muted">${p.genome_hash || "—"}</td>
+        `;
+        promoBody.appendChild(tr);
+      });
+    }
+  }
+
+  // Per-Asset Learning Plan Table
+  if (assetBody) {
+    assetBody.innerHTML = "";
+    const perAsset = lab.per_asset_status || {};
+    (meta.asset_order || []).forEach((key) => {
+      const a = assets[key];
+      const st = perAsset[key] || {};
+      const om = a?.evolution?.champion_oos_metrics || {};
+      const tr = document.createElement("tr");
+      tr.innerHTML = `
+        <td class="mono" style="color:${a?.spec?.color || "#e2e8f0"}"><strong>${a?.spec?.ticker || key}</strong></td>
+        <td class="num mono">v${a?.evolution?.champion_version || 1}</td>
+        <td class="num pos">${fmtPct(om.cagr_pct, 1)} / ${Number(om.calmar || 0).toFixed(2)}</td>
+        <td class="num">${st.trials || 0}회</td>
+        <td class="num mono">+${Number(st.deflated_calmar_hurdle || 0.02).toFixed(3)}</td>
+        <td><strong>${st.next_arm_label || "—"}</strong> <span class="mono muted">(${Number(st.next_arm_ucb || 0).toFixed(2)})</span></td>
+      `;
+      assetBody.appendChild(tr);
+    });
+  }
+
+  // UCB1 Arm Leaderboard Table
   armBody.innerHTML = "";
-  (lab.arm_leaderboard || []).forEach((a) => {
+  arms.forEach((a) => {
     const tr = document.createElement("tr");
     tr.innerHTML = `
       <td><strong>${a.label}</strong><div class="muted-sm mono">${a.arm}</div></td>
@@ -978,13 +1132,26 @@ function renderResearchLab() {
     armBody.appendChild(tr);
   });
 
+  renderResearchRoundsTable();
+}
+
+function renderResearchRoundsTable() {
+  const lab = STATE.snapshot?.research_lab;
+  const rndBody = document.querySelector("#rlab-rounds-table tbody");
+  if (!lab || !rndBody) return;
+
+  const aFilt = STATE.rlabAssetFilter || "ALL";
+  const vFilt = STATE.rlabVerdictFilter || "ALL";
+  const rows = (lab.recent_rounds || []).filter(
+    (r) => (aFilt === "ALL" || r.asset_key === aFilt) && (vFilt === "ALL" || r.verdict === vFilt)
+  );
+
   rndBody.innerHTML = "";
-  const rounds = lab.recent_rounds || [];
-  if (!rounds.length) {
-    rndBody.innerHTML = `<tr><td colspan="6" class="muted" style="text-align:center;padding:14px;">장외/주말 첫 자율 연구 실행 대기 중</td></tr>`;
+  if (!rows.length) {
+    rndBody.innerHTML = `<tr><td colspan="9" class="muted" style="text-align:center;padding:14px;">선택한 필터에 해당하는 자율 연구 기록이 없습니다.</td></tr>`;
     return;
   }
-  rounds.forEach((r) => {
+  rows.forEach((r) => {
     const vCls = r.verdict === "PROMOTED" ? "v-promoted" : r.verdict === "KEPT_CHAMPION" ? "v-kept" : "v-rejected";
     const tr = document.createElement("tr");
     tr.innerHTML = `
@@ -992,7 +1159,10 @@ function renderResearchLab() {
       <td class="mono"><strong>${r.asset_key}</strong></td>
       <td class="mono">${r.arm}</td>
       <td class="num ${clsSign(r.oos_cagr_pct)}">${fmtPct(r.oos_cagr_pct, 1)}</td>
-      <td class="num ${clsSign(r.oos_calmar_delta)}">${r.oos_calmar_delta >= 0 ? "+" : ""}${Number(r.oos_calmar_delta).toFixed(3)}</td>
+      <td class="num muted">${r.oos_mdd_pct !== undefined ? fmtPct(r.oos_mdd_pct, 1, false) : "—"}</td>
+      <td class="num"><strong>${Number(r.oos_calmar || 0).toFixed(3)}</strong></td>
+      <td class="num ${clsSign(r.oos_calmar_delta)}">${r.oos_calmar_delta >= 0 ? "+" : ""}${Number(r.oos_calmar_delta || 0).toFixed(3)}</td>
+      <td class="num mono muted">+${Number(r.deflated_hurdle || 0.02).toFixed(3)}</td>
       <td><span class="badge-pill ${vCls}">${r.verdict}</span></td>
     `;
     rndBody.appendChild(tr);
