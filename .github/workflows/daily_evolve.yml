@@ -1,4 +1,4 @@
-name: Daily US·UK AI Quant Evolution & Snapshot
+name: Daily US·UK Signal Publish & Briefing
 
 on:
   schedule:
@@ -7,12 +7,12 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "실행 모드 (evolve: Purged Walk-Forward 유전 진화 / daily: 활성 Champion 일간 시그널 갱신)"
+        description: "실행 모드 (daily: 동결된 Champion 일간 T+1 시그널 발행 [기본] / evolve: 수동 즉시 진화)"
         type: choice
-        default: "evolve"
+        default: "daily"
         options:
-          - evolve
           - daily
+          - evolve
       generations:
         description: "유전 진화 세대 수 (evolve 모드 전용)"
         type: string
@@ -26,14 +26,15 @@ permissions:
   contents: write
 
 concurrency:
-  group: usuk-quant-daily-evolve
+  # Serializes snapshot pushes cleanly with offhours_research.yml (zero push conflict!)
+  group: usuk-quant-snapshot-writer
   cancel-in-progress: false
 
 jobs:
   evolve-and-publish:
-    name: Fetch US/UK Data, Evolve AI & Update Dashboard
+    name: Publish Frozen Champion T+1 Signals, Stance & Telegram
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 15
 
     steps:
       - name: Checkout repository
@@ -54,9 +55,9 @@ jobs:
       - name: Run zero-leakage & contract test suite
         run: pytest -q
 
-      - name: Run UsUkStock AI Evolution & Signal Pipeline
+      - name: Run UsUkStock Daily Signal & Snapshot Pipeline
         run: |
-          MODE="${{ github.event.inputs.mode || 'evolve' }}"
+          MODE="${{ github.event.inputs.mode || 'daily' }}"
           GENS="${{ github.event.inputs.generations || '10' }}"
           POP="${{ github.event.inputs.population || '28' }}"
           python scripts/run_pipeline.py --mode "$MODE" --force-refresh --generations "$GENS" --population "$POP"
@@ -72,7 +73,7 @@ jobs:
           if git diff --cached --quiet; then
             echo "No snapshot changes to commit."
           else
-            git commit -m "chore(ai): daily US/UK ETF quant evolution & signal update ($(date -u +%Y-%m-%d))"
+            git commit -m "chore(signal): daily US/UK T+1 signal & forward-live update ($(date -u +%Y-%m-%d))"
             git pull --rebase origin main
             git push origin main
           fi

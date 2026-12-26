@@ -9,6 +9,7 @@ const STATE = {
   studioScale: "logarithmic",
   tradeFilter: "ALL",
   evoAsset: "TQQQ",
+  evoSubview: "research",
   portKey: "master_us_uk",
   simCapital: 10000,
   simCurrency: "USD",
@@ -121,11 +122,18 @@ function wireEvents() {
         p.classList.toggle("is-active", p.id === `tab-${tab}`);
       });
       if (tab === "studio") renderStudio();
-      if (tab === "evolution") renderEvolution();
-      if (tab === "research") renderResearchLab();
+      if (tab === "evolution") renderUnifiedEvolutionLab();
       if (tab === "portfolio") renderPortfolio();
       if (tab === "kis") renderKisPaper();
       if (tab === "audit") renderAudit();
+    });
+  });
+
+  // Unified Evolution / Research sub-view toggle
+  document.querySelectorAll("#evo-subview-toggle .seg-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      STATE.evoSubview = btn.dataset.subview;
+      renderUnifiedEvolutionLab();
     });
   });
 
@@ -199,6 +207,22 @@ function wireEvents() {
   });
 }
 
+function renderUnifiedEvolutionLab() {
+  const resPane = document.getElementById("evo-subview-research");
+  const dnaPane = document.getElementById("evo-subview-dna");
+  const mode = STATE.evoSubview || "research";
+  document.querySelectorAll("#evo-subview-toggle .seg-btn").forEach((b) => {
+    b.classList.toggle("is-active", b.dataset.subview === mode);
+  });
+  if (resPane) resPane.style.display = mode === "research" ? "" : "none";
+  if (dnaPane) dnaPane.style.display = mode === "dna" ? "" : "none";
+  if (mode === "research") {
+    renderResearchLab();
+  } else {
+    renderEvolution();
+  }
+}
+
 function renderAll() {
   renderMacroAndHero();
   renderCommandCards();
@@ -233,7 +257,7 @@ function renderMacroAndHero() {
     : "";
 
   const rlabBadge = research_lab
-    ? `<span class="macro-pill" id="pill-research-jump" style="cursor:pointer;" title="무한 연구·자기학습 탭으로 이동">🧠 24/7 연구실<strong class="pos">${research_lab.total_rounds || 0}실험 · ${research_lab.total_promotions || 0}승격</strong></span>`
+    ? `<span class="macro-pill" id="pill-research-jump" style="cursor:pointer;" title="통합 AI 자가진화 연구실로 이동">🧬 24/7 진화실<strong class="pos">${research_lab.total_rounds || 0}실험 · ${research_lab.total_promotions || 0}승격</strong></span>`
     : "";
 
   document.getElementById("macro-pills").innerHTML = `
@@ -252,7 +276,8 @@ function renderMacroAndHero() {
   const jumpPill = document.getElementById("pill-research-jump");
   if (jumpPill) {
     jumpPill.addEventListener("click", () => {
-      document.querySelector('.tab-btn[data-tab="research"]')?.click();
+      STATE.evoSubview = "research";
+      document.querySelector('.tab-btn[data-tab="evolution"]')?.click();
     });
   }
 
@@ -1105,6 +1130,8 @@ function renderResearchLab() {
       const st = perAsset[key] || {};
       const om = a?.evolution?.champion_oos_metrics || {};
       const tr = document.createElement("tr");
+      tr.style.cursor = "pointer";
+      tr.title = `${a?.spec?.ticker || key} Champion DNA & ML 상세 보기`;
       tr.innerHTML = `
         <td class="mono" style="color:${a?.spec?.color || "#e2e8f0"}"><strong>${a?.spec?.ticker || key}</strong></td>
         <td class="num mono">v${a?.evolution?.champion_version || 1}</td>
@@ -1113,6 +1140,11 @@ function renderResearchLab() {
         <td class="num mono">+${Number(st.deflated_calmar_hurdle || 0.02).toFixed(3)}</td>
         <td><strong>${st.next_arm_label || "—"}</strong> <span class="mono muted">(${Number(st.next_arm_ucb || 0).toFixed(2)})</span></td>
       `;
+      tr.addEventListener("click", () => {
+        STATE.evoAsset = key;
+        STATE.evoSubview = "dna";
+        renderUnifiedEvolutionLab();
+      });
       assetBody.appendChild(tr);
     });
   }
