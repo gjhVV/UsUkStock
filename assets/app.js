@@ -912,6 +912,86 @@ function renderEvolution() {
     `;
     ehBody.appendChild(tr);
   });
+
+  renderResearchLab();
+}
+
+function renderResearchLab() {
+  const lab = STATE.snapshot.research_lab;
+  const kpiWrap = document.getElementById("rlab-kpi-strip");
+  const armBody = document.querySelector("#rlab-arm-table tbody");
+  const rndBody = document.querySelector("#rlab-rounds-table tbody");
+  const badge = document.getElementById("rlab-mode-badge");
+  const desc = document.getElementById("rlab-clock-desc");
+  if (!lab || !kpiWrap || !armBody || !rndBody) return;
+
+  const clk = lab.market_clock || {};
+  const isTradeOnly = clk.mode === "TRADE_ONLY";
+  if (badge) {
+    badge.className = `badge-pill ${isTradeOnly ? "v-kept" : "v-promoted"}`;
+    badge.textContent = isTradeOnly ? "🟢 TRADE_ONLY (장중 연구정지)" : "🟣 RESEARCH_LOOP (장외 자율연구)";
+  }
+  if (desc && clk.reason) {
+    desc.textContent = `${clk.reason} · ${clk.next_transition_hint || ""}`;
+  }
+
+  const assetSt = (lab.per_asset_status || {})[STATE.evoAsset] || {};
+  kpiWrap.innerHTML = `
+    <div class="kpi-box">
+      <span class="k-lbl">누적 자율 연구 라운드</span>
+      <span class="k-val">${lab.total_rounds || 0}회</span>
+      <span class="k-sub">고유 유전자 ${lab.unique_genomes_tested || 0}종 검증</span>
+    </div>
+    <div class="kpi-box">
+      <span class="k-lbl">Deflated OOS 승격 달성</span>
+      <span class="k-val pos">${lab.total_promotions || 0}회</span>
+      <span class="k-sub">다중검정 과적합 방어막 적용</span>
+    </div>
+    <div class="kpi-box">
+      <span class="k-lbl">${STATE.evoAsset} 현재 승격 허들</span>
+      <span class="k-val">+${Number(assetSt.deflated_calmar_hurdle || 0.02).toFixed(3)}</span>
+      <span class="k-sub">누적 시행 ${assetSt.trials || 0}회 기준 자동 상향</span>
+    </div>
+    <div class="kpi-box">
+      <span class="k-lbl">${STATE.evoAsset} 다음 추천 Arm</span>
+      <span class="k-val" style="font-size:0.95rem">${assetSt.next_arm_label || "UCB1 자동선택"}</span>
+      <span class="k-sub">UCB1 ${Number(assetSt.next_arm_ucb || 0).toFixed(2)} · 스케줄 평일 장외·주말 4h</span>
+    </div>
+  `;
+
+  armBody.innerHTML = "";
+  (lab.arm_leaderboard || []).forEach((a) => {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `
+      <td><strong>${a.label}</strong><div class="muted-sm mono">${a.arm}</div></td>
+      <td class="num">${a.trials}</td>
+      <td class="num ${a.hit_rate_pct >= 30 ? "pos" : "muted"}">${a.hit_rate_pct.toFixed(0)}%</td>
+      <td class="num ${clsSign(a.avg_oos_calmar_delta)}">${a.avg_oos_calmar_delta >= 0 ? "+" : ""}${a.avg_oos_calmar_delta.toFixed(3)}</td>
+      <td class="num pos"><strong>${a.promotions}</strong></td>
+      <td class="num mono">${a.ucb_score.toFixed(2)}</td>
+    `;
+    armBody.appendChild(tr);
+  });
+
+  rndBody.innerHTML = "";
+  const rounds = lab.recent_rounds || [];
+  if (!rounds.length) {
+    rndBody.innerHTML = `<tr><td colspan="6" class="muted" style="text-align:center;padding:14px;">장외/주말 첫 자율 연구 실행 대기 중</td></tr>`;
+    return;
+  }
+  rounds.forEach((r) => {
+    const vCls = r.verdict === "PROMOTED" ? "v-promoted" : r.verdict === "KEPT_CHAMPION" ? "v-kept" : "v-rejected";
+    const tr = document.createElement("tr");
+    tr.innerHTML = `
+      <td class="mono muted">${(r.timestamp_utc || "").slice(5, 16).replace("T", " ")}</td>
+      <td class="mono"><strong>${r.asset_key}</strong></td>
+      <td class="mono">${r.arm}</td>
+      <td class="num ${clsSign(r.oos_cagr_pct)}">${fmtPct(r.oos_cagr_pct, 1)}</td>
+      <td class="num ${clsSign(r.oos_calmar_delta)}">${r.oos_calmar_delta >= 0 ? "+" : ""}${Number(r.oos_calmar_delta).toFixed(3)}</td>
+      <td><span class="badge-pill ${vCls}">${r.verdict}</span></td>
+    `;
+    rndBody.appendChild(tr);
+  });
 }
 
 function renderPortfolio() {

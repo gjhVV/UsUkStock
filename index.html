@@ -340,6 +340,55 @@
           </div>
         </div>
       </div>
+
+      <div class="card panel-block" style="margin-top: 20px;" id="research-lab-card">
+        <div class="panel-header">
+          <div>
+            <h3>🧠 24/7 장외·주말 자율 연구실 (MarketClock × UCB1 자가학습 메모리)</h3>
+            <p class="muted-sm" id="rlab-clock-desc">영국 LSE · 미국 정규장 중 연구 엔진 100% 정지(TRADE_ONLY) · 장외/주말 자동 UCB1 탐색 &amp; Deflated OOS 과적합 방어</p>
+          </div>
+          <span id="rlab-mode-badge" class="badge-pill v-promoted">모드 확인 중...</span>
+        </div>
+        <div id="rlab-kpi-strip" class="kpi-strip" style="margin-bottom: 16px;"></div>
+        <div class="chart-grid-2">
+          <div>
+            <h4 class="sub-head" style="margin-top:0;">UCB1 연구 전략(Arm) 자가학습 랭킹</h4>
+            <div class="table-wrap">
+              <table class="data-table compact" id="rlab-arm-table">
+                <thead>
+                  <tr>
+                    <th>연구 전략 (Arm)</th>
+                    <th class="num">탐색 수</th>
+                    <th class="num">OOS 개선율</th>
+                    <th class="num">평균 ΔCalmar</th>
+                    <th class="num">승격</th>
+                    <th class="num">UCB1 점수</th>
+                  </tr>
+                </thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </div>
+          <div>
+            <h4 class="sub-head" style="margin-top:0;">최근 자율 연구 라운드 기록 (research_memory.jsonl)</h4>
+            <div class="table-wrap scroll-y">
+              <table class="data-table compact" id="rlab-rounds-table">
+                <thead>
+                  <tr>
+                    <th>UTC 시각</th>
+                    <th>종목</th>
+                    <th>선택 Arm</th>
+                    <th class="num">OOS CAGR</th>
+                    <th class="num">ΔCalmar</th>
+                    <th>판정</th>
+                  </tr>
+                </thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
     </section>
 
     <!-- TAB 4: Portfolio & Simulator -->

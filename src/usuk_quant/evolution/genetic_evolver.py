@@ -327,9 +327,24 @@ def _mutate(genome: StrategyGenome, rng: np.random.Generator, rate: float = 0.35
     return StrategyGenome.from_dict(d)
 
 
-def _micro_mutate(genome: StrategyGenome, rng: np.random.Generator, sigma_mult: float = 1.0) -> StrategyGenome:
-    """Coordinate / Block Micro-Mutation: freeze ~90% of elite genome and tune only 1 cohesive block or 1-2 genes."""
+def _micro_mutate(
+    genome: StrategyGenome,
+    rng: np.random.Generator,
+    sigma_mult: float = 1.0,
+    focus_genes: Optional[Tuple[str, ...]] = None,
+) -> StrategyGenome:
+    """Coordinate / Block Micro-Mutation: freeze ~90% of elite genome and tune 1 cohesive block or UCB1 focus arm."""
     d = genome.to_dict()
+    if focus_genes:
+        valid = [k for k in focus_genes if k in _GENE_SCALES]
+        if valid:
+            # Tune either the whole focused arm or a 1-2 gene subset within it
+            subset = valid if (len(valid) <= 3 or rng.random() < 0.6) else [
+                valid[int(idx)] for idx in rng.choice(len(valid), size=min(2, len(valid)), replace=False)
+            ]
+            for k in subset:
+                d[k] = float(d[k]) + float(rng.normal(0.0, _GENE_SCALES[k] * 0.55 * sigma_mult))
+            return StrategyGenome.from_dict(d)
     if rng.random() < 0.65:
         block = _GENE_BLOCKS[int(rng.integers(0, len(_GENE_BLOCKS)))]
         for k in block:
@@ -471,8 +486,10 @@ def evolve_asset_strategy(
     generations: int = EVOLUTION_POLICY["ga_generations"],
     elite_count: int = EVOLUTION_POLICY["ga_elite_count"],
     seed: int = 42,
+    focus_genes: Optional[Tuple[str, ...]] = None,
+    min_calmar_delta_override: Optional[float] = None,
 ) -> EvolutionOutcome:
-    """Run Purged Walk-Forward Genetic Evolution (Micro-Mutation + MAP-Elites + Time-Decayed WF)."""
+    """Run Purged Walk-Forward Genetic Evolution (Micro-Mutation + MAP-Elites + UCB1 Focus)."""
     rng = np.random.default_rng(seed + abs(hash(asset.key)) % 10000)
     n = len(feat)
     warmup = min(210, max(40, n // 8))
@@ -516,8 +533,10 @@ def evolve_asset_strategy(
     base_pool_len = len(pop)
     while len(pop) < population_size:
         parent = pop[int(rng.integers(0, base_pool_len))]
-        if len(pop) % 2 == 0:
-            pop.append(_micro_mutate(parent, rng, sigma_mult=1.0))
+        if focus_genes is not None and len(pop) % 3 != 0:
+            pop.append(_micro_mutate(baseline_champ, rng, sigma_mult=1.0, focus_genes=focus_genes))
+        elif len(pop) % 2 == 0:
+            pop.append(_micro_mutate(parent, rng, sigma_mult=1.0, focus_genes=focus_genes))
         else:
             pop.append(_mutate(parent, rng, rate=0.38, sigma_mult=1.1))
     pop = pop[:population_size]
@@ -566,13 +585,15 @@ def evolve_asset_strategy(
 
         # MAP-Elites Cross-Breeding: explicitly breed Calm Expert x Stress Expert every generation
         if len(next_pop) < population_size:
-            next_pop.append(_micro_mutate(_crossover(calm_elite[1], stress_elite[1], rng), rng, sigma_mult=sigma_mult))
+            next_pop.append(
+                _micro_mutate(_crossover(calm_elite[1], stress_elite[1], rng), rng, sigma_mult=sigma_mult, focus_genes=focus_genes)
+            )
 
-        # 50% Micro-Exploitation (Coordinate/Block tuning) + 50% Global Exploration
+        # Micro-Exploitation (UCB1 focus arm or Coordinate/Block tuning) + Global Exploration
         while len(next_pop) < population_size:
-            if len(next_pop) % 2 == 0:
+            if len(next_pop) % 2 == 0 or (focus_genes is not None and len(next_pop) % 3 == 1):
                 p_elite = evals[int(rng.integers(0, min(elite_count + 2, len(evals))))][3]
-                next_pop.append(_micro_mutate(p_elite, rng, sigma_mult=sigma_mult))
+                next_pop.append(_micro_mutate(p_elite, rng, sigma_mult=sigma_mult, focus_genes=focus_genes))
             else:
                 t_idx1 = rng.integers(0, len(evals), size=3)
                 p1 = evals[int(np.min(t_idx1))][3]
@@ -602,7 +623,11 @@ def evolve_asset_strategy(
 
     champ_score = _oos_composite_score(champ_m)
     chall_score = _oos_composite_score(chall_m)
-    min_delta = float(EVOLUTION_POLICY["promotion_min_calmar_delta"])
+    min_delta = (
+        float(min_calmar_delta_override)
+        if min_calmar_delta_override is not None
+        else float(EVOLUTION_POLICY["promotion_min_calmar_delta"])
+    )
     min_trades = int(EVOLUTION_POLICY["wf_min_oos_trades"])
 
     # Guardrail decision
@@ -611,6 +636,11 @@ def evolve_asset_strategy(
         or chall_m["cagr_pct"] > chall_m["bh_cagr_pct"]
     )
     enough_trades = chall_m["trade_count"] >= min_trades and chall_m["exposure_pct"] >= 15.0
+    beats_deflated_hurdle = (
+        (chall_score >= champ_score + min_delta and chall_m["calmar"] >= champ_m["calmar"] + (min_delta * 0.5))
+        if min_calmar_delta_override is not None and incumbent is not None
+        else (chall_score >= champ_score + min_delta)
+    )
 
     if not enough_trades:
         verdict = "REJECTED_GUARDRAIL"
@@ -628,10 +658,10 @@ def evolve_asset_strategy(
         )
         final_champ = baseline_champ
         final_champ_m = champ_m
-    elif chall_score >= champ_score + min_delta or (incumbent is None and chall_score >= champ_score):
+    elif beats_deflated_hurdle or (incumbent is None and chall_score >= champ_score):
         verdict = "PROMOTED"
         reason = (
-            f"OOS 검증 통과 및 승격! Challenger(CAGR {chall_m['cagr_pct']:+.1f}%, MDD {chall_m['mdd_pct']:.1f}%, "
+            f"OOS 검증 통과 및 승격(허들 +{min_delta:.3f})! Challenger(CAGR {chall_m['cagr_pct']:+.1f}%, MDD {chall_m['mdd_pct']:.1f}%, "
             f"Calmar {chall_m['calmar']:.2f}) > 기존 Champion(CAGR {champ_m['cagr_pct']:+.1f}%, Calmar {champ_m['calmar']:.2f}) "
             f"& B&H(CAGR {chall_m['bh_cagr_pct']:+.1f}%, MDD {chall_m['bh_mdd_pct']:.1f}%)"
         )
@@ -640,7 +670,7 @@ def evolve_asset_strategy(
     else:
         verdict = "KEPT_CHAMPION"
         reason = (
-            f"기존 Champion OOS 우세 유지(Champion 점수 {champ_score:.2f} vs Challenger {chall_score:.2f}) — "
+            f"기존 Champion OOS 우세 유지(Champion 점수 {champ_score:.2f} vs Challenger {chall_score:.2f}, 허들 +{min_delta:.3f}) — "
             f"Champion CAGR {champ_m['cagr_pct']:+.1f}% vs B&H {champ_m['bh_cagr_pct']:+.1f}%"
         )
         final_champ = baseline_champ

@@ -33,8 +33,10 @@ from usuk_quant.evolution.ml_predictor import (
     run_purged_walk_forward_meta_ml,
     run_purged_walk_forward_ml,
 )
+from usuk_quant.evolution.research_memory import load_research_memory, summarize_research_memory
 from usuk_quant.indicators.market_pulse import PULSE_LABELS
 from usuk_quant.indicators.quant_signals import build_asset_feature_frame, compute_macro_indicators
+from usuk_quant.scheduler.market_clock import get_market_clock_status
 
 DASHBOARD_SNAPSHOT_PATH = DATA_DIR / "dashboard_snapshot.json"
 
@@ -443,6 +445,19 @@ def run_full_pipeline(
     }
     evo_history = record_evolution_run(evo_summary)
 
+    # MarketClock Mutex & 24/7 Off-Hours UCB1 Research Lab telemetry
+    clock_status = get_market_clock_status()
+    research_rows = load_research_memory()
+    research_lab = {
+        "market_clock": clock_status.to_dict(),
+        "schedule": {
+            "weekday_offhours_utc": "00:30, 04:30 UTC (평일 장외 · 09:30, 13:30 KST)",
+            "weekend_marathon_utc": "토·일 4시간마다 자동 연구 (48시간 12세션)",
+            "live_market_lock": "영국 LSE(07:45~16:40 London) & 미국(09:15~16:15 NY) 장중 연구 100% 정지",
+        },
+        **summarize_research_memory(research_rows, [a.key for a in TARGET_ASSETS]),
+    }
+
     snapshot = {
         "schema_version": "1.0.0",
         "meta": {
@@ -478,6 +493,7 @@ def run_full_pipeline(
         "portfolios": portfolios,
         "inverse_lane": inverse_lane,
         "ops_report": ops_report,
+        "research_lab": research_lab,
         "evolution_history": evo_history[-30:][::-1],
         "signal_ledger_tail": ledger_rows[-50:][::-1],
     }

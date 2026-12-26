@@ -1,0 +1,80 @@
+name: Off-Hours & Weekend 24/7 Autonomous AI Research Lab
+
+on:
+  schedule:
+    # Weekday off-hours (after US close & before UK LSE pre-market: 00:30 & 04:30 UTC Tue-Sat)
+    - cron: "30 0,4 * * 2-6"
+    # Full weekend deep research loop (every 4 hours all Saturday & Sunday UTC)
+    - cron: "30 */4 * * 6,0"
+  workflow_dispatch:
+    inputs:
+      rounds:
+        description: "세션당 자율 연구 라운드 수 (기본 2)"
+        type: string
+        default: "2"
+      generations:
+        description: "라운드당 유전 진화 세대 수 (기본 10)"
+        type: string
+        default: "10"
+      force_research:
+        description: "장중 락(TRADE_ONLY) 무시 강제 연구 (개발 테스트 전용)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: usuk-quant-offhours-research
+  cancel-in-progress: false
+
+jobs:
+  autonomous-research:
+    name: MarketClock-Guarded UCB1 Self-Learning Research Loop
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip setuptools wheel
+          pip install -r requirements.txt
+          pip install -e .
+
+      - name: Run zero-leakage & MarketClock test suite
+        run: pytest -q
+
+      - name: Run MarketClock-Guarded Off-Hours Autonomous Research
+        run: |
+          ROUNDS="${{ github.event.inputs.rounds || '2' }}"
+          GENS="${{ github.event.inputs.generations || '10' }}"
+          FORCE_FLAG=""
+          if [ "${{ github.event.inputs.force_research }}" = "true" ]; then
+            FORCE_FLAG="--force-research"
+          fi
+          python scripts/run_offhours_research.py --rounds "$ROUNDS" --generations "$GENS" $FORCE_FLAG
+
+      - name: Verify snapshot invariants after research
+        run: pytest -q tests/test_zero_leakage_and_quant.py -k "snapshot_contract"
+
+      - name: Commit & push accumulated research memory and promoted Champions
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/research_memory.jsonl data/champions.json data/dashboard_snapshot.json data/signal_ledger.jsonl data/evolution_history.jsonl
+          if git diff --cached --quiet; then
+            echo "No research updates to commit (likely TRADE_ONLY pause or unchanged)."
+          else
+            git commit -m "chore(research): off-hours UCB1 autonomous research & memory update ($(date -u +%Y-%m-%dT%H:%MZ))"
+            git pull --rebase origin main
+            git push origin main
+          fi
