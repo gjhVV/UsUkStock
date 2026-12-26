@@ -63,7 +63,7 @@
         🌐 US+UK 포트폴리오 &amp; 시뮬레이터
       </button>
       <button class="tab-btn" role="tab" data-tab="kis" aria-selected="false">
-        🏦 모의투자 (IBKR 5종목 · 한투)
+        🏦 가상 모의투자 · 한투
       </button>
       <button class="tab-btn" role="tab" data-tab="audit" aria-selected="false">
         📋 시그널 원장 &amp; 무누수 검증
@@ -589,12 +589,12 @@
       </div>
     </section>
 
-    <!-- TAB 6: Multi-Market Paper Trading (IBKR All 5 US+UK + KIS US) -->
+    <!-- TAB 6: Account-Free 5-Asset Virtual Paper Simulator + KIS Overseas Paper -->
     <section id="tab-kis" class="tab-panel">
       <div class="section-head">
         <div>
-          <h2>🌐 IBKR 미국·영국 전 종목 모의투자 (US + LSE 5종목 · 슬리피지 감사)</h2>
-          <p class="section-desc">MarketClock 세션 라우팅 (런던장 08:15 UTC → QQQ5/SOXL4x/SMH3 · 뉴욕장 14:45 UTC → TQQQ/SOXL) · 매도 우선 · 실체결 슬리피지(bp) 추적</p>
+          <h2>🧪 US+UK 5종목 가상 모의투자 시뮬레이터 (계좌 불필요 · 자동 DRY_RUN)</h2>
+          <p class="section-desc">증권사 계좌 없이 $100,000 가상 시드로 런던장(QQQ5·SOXL4x·SMH3) + 뉴욕장(TQQQ·SOXL) 5종목 리밸런싱 및 슬리피지(US 10bp / UK 25bp)를 매일 자동 추적합니다</p>
         </div>
       </div>
 
@@ -603,8 +603,8 @@
       <div class="card panel-block" style="margin-top: 18px; margin-bottom: 28px;">
         <div class="panel-header">
           <div>
-            <h3>IBKR 5종목 통합 보유 현황 vs US+UK AI 목표 비중 (ibkr_paper_ledger.json)</h3>
-            <p class="muted-sm">Secrets <code>IBKR_GATEWAY_URL</code> · <code>IBKR_ACCOUNT_ID</code> 등록 시 Paper/Live 자동 전환 (미설정 시 DRY_RUN 원장 기록)</p>
+            <h3>5종목 가상 모의투자 보유 현황 vs AI 목표 비중</h3>
+            <p class="muted-sm">계좌 연동 없이 GitHub Actions 스케줄에 따라 매일 자동 시뮬레이션·기록됩니다</p>
           </div>
         </div>
         <div class="table-wrap">
@@ -627,8 +627,8 @@
 
       <div class="section-head">
         <div>
-          <h2>한국투자증권 해외주식 모의투자 (VTS · TQQQ &amp; SOXL 전용 · 보류)</h2>
-          <p class="section-desc">매도 우선(SELL→BUY) · 12% 리밸런싱 데드밴드 · ±15bp 지정가 버퍼 · +6% 갭상승 추격차단 · 멱등성 원장</p>
+          <h2>🏦 한국투자증권 해외주식 모의투자 (VTS · TQQQ &amp; SOXL 전용)</h2>
+          <p class="section-desc">해외 모의투자 계좌 등록 시 즉시 실주문 연동 · 매도 우선(SELL→BUY) · 12% 데드밴드 · ±15bp 지정가 · +6% 갭상승 차단</p>
         </div>
       </div>
 

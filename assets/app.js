@@ -1191,9 +1191,9 @@ function renderIbkrPaper() {
   const totalEq = Math.max(1e-9, cashUsd + stockVal);
 
   kpiEl.innerHTML = `
-    <div class="stat-card"><div class="stat-lbl">IBKR 실행 모드</div><div class="stat-val">${ledger.mode || "DRY_RUN"}</div></div>
+    <div class="stat-card"><div class="stat-lbl">시뮬레이터 상태</div><div class="stat-val">${ledger.mode === "DRY_RUN" ? "가상 모의투자" : ledger.mode}</div></div>
     <div class="stat-card"><div class="stat-lbl">US+UK 총 평가자산</div><div class="stat-val mono pos">$${fmtNum(totalEq, 2)}</div></div>
-    <div class="stat-card"><div class="stat-lbl">USD 현금</div><div class="stat-val mono">$${fmtNum(cashUsd, 2)}</div></div>
+    <div class="stat-card"><div class="stat-lbl">가상 USD 현금</div><div class="stat-val mono">$${fmtNum(cashUsd, 2)}</div></div>
     <div class="stat-card"><div class="stat-lbl">평균 체결 슬리피지</div><div class="stat-val mono">${Number(slip.avg_slippage_bps || 0).toFixed(1)} bp</div></div>
     <div class="stat-card"><div class="stat-lbl">US / UK 평균(bp)</div><div class="stat-val mono">${Number(slip.us_avg_bps || 0).toFixed(0)} / ${Number(slip.uk_avg_bps || 0).toFixed(0)}</div></div>
     <div class="stat-card"><div class="stat-lbl">누적 체결 건수</div><div class="stat-val mono">${slip.total_fills || 0}건</div></div>
