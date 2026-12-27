@@ -1,127 +1,127 @@
 {
   "TQQQ": {
-    "version": 5,
-    "updated_at": "2026-12-27T06:21:08.898912+00:00",
+    "version": 6,
+    "updated_at": "2026-12-27T15:33:56.050799+00:00",
     "promotion_verdict": "KEPT_CHAMPION",
     "promotion_reason": "일간 시그널 업데이트 모드 (기존 검증 Champion 유지)",
     "oos_split_date": "2022-02-17",
     "oos_metrics": {
       "days": 1218,
       "years": 4.83,
-      "total_return_pct": 665.72,
-      "cagr_pct": 52.37,
+      "total_return_pct": 732.83,
+      "cagr_pct": 55.05,
       "bh_total_return_pct": 120.29,
       "bh_cagr_pct": 17.75,
-      "alpha_cagr_pct": 34.62,
-      "pure_cash_total_return_pct": 646.98,
-      "pure_cash_cagr_pct": 51.59,
-      "mdd_pct": -40.56,
+      "alpha_cagr_pct": 37.29,
+      "pure_cash_total_return_pct": 712.92,
+      "pure_cash_cagr_pct": 54.27,
+      "mdd_pct": -39.95,
       "bh_mdd_pct": -74.04,
-      "mdd_reduction_pct": 33.47,
-      "sharpe": 1.045,
+      "mdd_reduction_pct": 34.09,
+      "sharpe": 1.076,
       "bh_sharpe": 0.583,
-      "sortino": 1.02,
-      "calmar": 1.291,
+      "sortino": 1.053,
+      "calmar": 1.378,
       "bh_calmar": 0.24,
-      "exposure_pct": 79.7,
-      "annual_turnover": 19.2,
-      "total_cost_drag_pct": 9.28,
-      "trade_count": 157,
-      "closed_rounds": 77,
-      "trades_per_year": 32.5,
-      "win_rate_pct": 63.6,
-      "profit_factor": 8.08,
-      "avg_win_pct": 31.21,
-      "avg_loss_pct": -6.76
+      "exposure_pct": 79.9,
+      "annual_turnover": 18.15,
+      "total_cost_drag_pct": 8.77,
+      "trade_count": 120,
+      "closed_rounds": 59,
+      "trades_per_year": 24.8,
+      "win_rate_pct": 57.6,
+      "profit_factor": 4.41,
+      "avg_win_pct": 24.07,
+      "avg_loss_pct": -7.43
     },
     "generation_curve": [
       {
         "generation": 1,
-        "best_fitness": 7.994,
-        "median_fitness": 7.001
+        "best_fitness": 8.18,
+        "median_fitness": 7.902
       },
       {
         "generation": 2,
-        "best_fitness": 7.994,
-        "median_fitness": 7.627
+        "best_fitness": 8.181,
+        "median_fitness": 8.086
       },
       {
         "generation": 3,
-        "best_fitness": 8.022,
-        "median_fitness": 7.768
+        "best_fitness": 8.202,
+        "median_fitness": 8.042
       },
       {
         "generation": 4,
-        "best_fitness": 8.025,
-        "median_fitness": 7.865
+        "best_fitness": 8.202,
+        "median_fitness": 8.062
       },
       {
         "generation": 5,
-        "best_fitness": 8.041,
-        "median_fitness": 7.821
+        "best_fitness": 8.202,
+        "median_fitness": 8.054
       },
       {
         "generation": 6,
-        "best_fitness": 8.111,
-        "median_fitness": 7.813
+        "best_fitness": 8.233,
+        "median_fitness": 8.079
       },
       {
         "generation": 7,
-        "best_fitness": 8.111,
-        "median_fitness": 7.855
+        "best_fitness": 8.234,
+        "median_fitness": 8.067
       },
       {
         "generation": 8,
-        "best_fitness": 8.129,
-        "median_fitness": 7.828
+        "best_fitness": 8.24,
+        "median_fitness": 8.091
       },
       {
         "generation": 9,
-        "best_fitness": 8.18,
-        "median_fitness": 7.988
+        "best_fitness": 8.24,
+        "median_fitness": 8.08
       },
       {
         "generation": 10,
-        "best_fitness": 8.18,
-        "median_fitness": 7.735
+        "best_fitness": 8.271,
+        "median_fitness": 8.132
       }
     ],
     "genome": {
       "sma_anchor": 150,
       "trend_entry_buf_pct": -0.46117199296541067,
       "trend_exit_buf_pct": -1.0304770568762964,
-      "vol_target_ann": 40.305825430305134,
+      "vol_target_ann": 42.45903882083751,
       "vol_scale_power": 0.548969766351402,
       "vix_term_brake": 1.0056822534529022,
       "vix_panic_cut": 42.47251864295383,
-      "wavelet_chop_th": 1.423079157381274,
-      "wavelet_dampen": 0.8476623746685031,
-      "kalman_boost": 0.27479247356707137,
+      "wavelet_chop_th": 1.3924794172948973,
+      "wavelet_dampen": 0.9982443916029798,
+      "kalman_boost": 0.14969500993220514,
       "dip_rsi2_th": 14.404176291056604,
       "dip_z20_th": -2.180682244531656,
       "dip_alloc": 1.0,
       "dip_exit_rsi2": 79.91548717049028,
       "euphoria_z20_th": 2.5414152447568634,
-      "euphoria_rsi14_th": 84.55833497046312,
+      "euphoria_rsi14_th": 86.0,
       "euphoria_trim_to": 0.8739035880494955,
       "atr_trail_mult": 3.3618424211252673,
       "post_stop_days": 0,
       "ml_weight": 0.2722255308852987,
       "min_rebalance_delta": 0.1,
-      "vol_exp_th": 1.45,
-      "vol_exp_dampen": 0.9823624659415124,
-      "box2_breakout_th": 88.62295012076771,
-      "box2_boost": 0.1311613850245829,
-      "tnx_shock_th_bp": 33.10123897960718,
+      "vol_exp_th": 1.4960294909865444,
+      "vol_exp_dampen": 1.0,
+      "box2_breakout_th": 87.88502178947623,
+      "box2_boost": 0.1601395662734298,
+      "tnx_shock_th_bp": 38.12807564903642,
       "tnx_shock_dampen": 0.7940966835690885,
-      "fast_trim_rsi5": 89.68300203977269,
+      "fast_trim_rsi5": 92.23113574739372,
       "fast_trim_to": 0.8467881495861644,
-      "fg_fear_th": 12.697303001095419,
-      "fg_fear_floor": 0.3220109269101697,
-      "chop14_th": 61.8,
-      "chop14_dampen": 0.78,
-      "adx14_th": 25.0,
-      "adx14_boost": 0.15,
+      "fg_fear_th": 14.389242679515231,
+      "fg_fear_floor": 0.5141588895600998,
+      "chop14_th": 62.589069081491125,
+      "chop14_dampen": 0.6925404226654649,
+      "adx14_th": 23.367289414746104,
+      "adx14_boost": 0.17149891280010507,
       "meta_weight": 0.09225324500468018,
       "moe_calm_boost": 0.1154719763115453,
       "moe_stress_dampen": 0.8260349656033157,
@@ -130,7 +130,7 @@
   },
   "SOXL": {
     "version": 1,
-    "updated_at": "2026-12-27T06:21:08.898912+00:00",
+    "updated_at": "2026-12-27T15:33:56.050799+00:00",
     "promotion_verdict": "KEPT_CHAMPION",
     "promotion_reason": "일간 시그널 업데이트 모드 (기존 검증 Champion 유지)",
     "oos_split_date": "2022-02-17",
@@ -259,7 +259,7 @@
   },
   "QQQ5_L": {
     "version": 5,
-    "updated_at": "2026-12-27T06:21:08.898912+00:00",
+    "updated_at": "2026-12-27T15:33:56.050799+00:00",
     "promotion_verdict": "KEPT_CHAMPION",
     "promotion_reason": "일간 시그널 업데이트 모드 (기존 검증 Champion 유지)",
     "oos_split_date": "2022-02-24",
@@ -378,7 +378,7 @@
   },
   "SOXL4_L": {
     "version": 1,
-    "updated_at": "2026-12-27T06:21:08.898912+00:00",
+    "updated_at": "2026-12-27T15:33:56.050799+00:00",
     "promotion_verdict": "KEPT_CHAMPION",
     "promotion_reason": "일간 시그널 업데이트 모드 (기존 검증 Champion 유지)",
     "oos_split_date": "2022-02-24",
@@ -507,20 +507,20 @@
   },
   "SMH3_L": {
     "version": 1,
-    "updated_at": "2026-12-27T06:21:08.898912+00:00",
+    "updated_at": "2026-12-27T15:33:56.050799+00:00",
     "promotion_verdict": "KEPT_CHAMPION",
     "promotion_reason": "일간 시그널 업데이트 모드 (기존 검증 Champion 유지)",
     "oos_split_date": "2022-02-24",
     "oos_metrics": {
       "days": 1220,
       "years": 4.84,
-      "total_return_pct": 444.12,
-      "cagr_pct": 41.89,
+      "total_return_pct": 444.16,
+      "cagr_pct": 41.9,
       "bh_total_return_pct": 89.53,
       "bh_cagr_pct": 14.12,
-      "alpha_cagr_pct": 27.77,
-      "pure_cash_total_return_pct": 416.14,
-      "pure_cash_cagr_pct": 40.35,
+      "alpha_cagr_pct": 27.78,
+      "pure_cash_total_return_pct": 416.18,
+      "pure_cash_cagr_pct": 40.36,
       "mdd_pct": -67.22,
       "bh_mdd_pct": -91.25,
       "mdd_reduction_pct": 24.03,
