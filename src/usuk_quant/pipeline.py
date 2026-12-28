@@ -4,14 +4,16 @@ from __future__ import annotations
 
 import json
 import math
+import platform
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 import pandas as pd
+import sklearn
 
-from usuk_quant.config import DATA_DIR, EVOLUTION_POLICY, TARGET_ASSETS, AssetSpec
+from usuk_quant.config import DATA_DIR, EVOLUTION_POLICY, ROOT_DIR, TARGET_ASSETS, AssetSpec
 from usuk_quant.data.fetcher import fetch_all_market_data
 from usuk_quant.data.synthetic import build_all_extended_datasets
 from usuk_quant.engine.backtester import BacktestResult, run_backtest
@@ -24,9 +26,19 @@ from usuk_quant.evolution.genetic_evolver import (
     load_champions,
     update_champion_registry,
 )
-from usuk_quant.evolution.ledger import record_daily_signals, record_evolution_run
+from usuk_quant.evolution.ledger import (
+    fingerprint_frame,
+    fingerprint_json,
+    record_daily_signals,
+    record_evolution_run,
+    source_revision,
+)
 from usuk_quant.evolution.ml_predictor import WalkForwardMLReport, run_purged_walk_forward_ml
-from usuk_quant.indicators.quant_signals import build_asset_feature_frame, compute_macro_indicators
+from usuk_quant.indicators.quant_signals import (
+    build_asset_feature_frame,
+    compute_macro_indicators,
+    compute_underlying_indicators,
+)
 
 DASHBOARD_SNAPSHOT_PATH = DATA_DIR / "dashboard_snapshot.json"
 
@@ -115,6 +127,7 @@ def _build_live_signal(
     feat: pd.DataFrame,
     res: BacktestResult,
     ml_report: WalkForwardMLReport,
+    genome: StrategyGenome,
 ) -> Dict[str, Any]:
     last = feat.iloc[-1]
     prev_c = float(feat["a_close"].iloc[-2]) if len(feat) >= 2 else float(last["a_close"])
@@ -150,9 +163,21 @@ def _build_live_signal(
         "stop_price": round(stop_p, 4) if stop_p else None,
         "stop_distance_pct": stop_dist,
         "reason": reason,
+        "tradingview_core": {
+            "underlying": asset.underlying,
+            "use_prior_us_session": asset.us_signal_lag_days > 0,
+            "sma_anchor": genome.sma_anchor,
+            "trend_entry_buf_pct": genome.trend_entry_buf_pct,
+            "trend_exit_buf_pct": genome.trend_exit_buf_pct,
+            "vol_target_ann": genome.vol_target_ann,
+            "vol_scale_power": genome.vol_scale_power,
+            "scope": "trend_volatility_core_proxy_only",
+        },
         "indicators": {
             "u_dist_sma200_pct": round(float(last["u_dist_sma200_pct"]), 2),
+            "u_dist_sma150_pct": round(float(last["u_dist_sma150_pct"]), 2),
             "u_dist_sma50_pct": round(float(last["u_dist_sma50_pct"]), 2),
+            "u_dist_sma220_pct": round(float(last["u_dist_sma220_pct"]), 2),
             "u_vol20_ann": round(float(last["u_vol20_ann"]), 1),
             "vix_level": round(float(last["vix_level"]), 2),
             "vix_term_ratio": round(float(last["vix_term_ratio"]), 3),
@@ -182,6 +207,10 @@ def run_full_pipeline(
     raw_data = fetch_all_market_data(force_refresh=force_refresh)
     extended_map, calib_map = build_all_extended_datasets(raw_data, TARGET_ASSETS)
     macro_df = compute_macro_indicators(raw_data)
+    underlying_indicators = {
+        ticker: compute_underlying_indicators(raw_data[ticker], prefix="u_")
+        for ticker in dict.fromkeys(asset.underlying for asset in TARGET_ASSETS)
+    }
 
     registry = load_champions(champions_path)
     features_by_key: Dict[str, pd.DataFrame] = {}
@@ -195,7 +224,13 @@ def run_full_pipeline(
 
     for asset in TARGET_ASSETS:
         ext_df = extended_map[asset.key]
-        feat = build_asset_feature_frame(asset, ext_df, raw_data, macro_df=macro_df)
+        feat = build_asset_feature_frame(
+            asset,
+            ext_df,
+            raw_data,
+            macro_df=macro_df,
+            underlying_indicators=underlying_indicators[asset.underlying],
+        )
         features_by_key[asset.key] = feat
 
         # 1. Purged Walk-Forward Calibrated 3-Model ML Ensemble
@@ -282,7 +317,7 @@ def run_full_pipeline(
         actual_results[asset.key] = act_res
 
         # 6. Build Live Action Signal for Today
-        live_sig = _build_live_signal(asset, feat, ext_res, ml_report)
+        live_sig = _build_live_signal(asset, feat, ext_res, ml_report, active_genome)
         today_signals.append(live_sig)
 
         assets_payload[asset.key] = {
@@ -347,6 +382,58 @@ def run_full_pipeline(
     market_date = max(s["date"] for s in today_signals)
 
     ledger_rows = record_daily_signals(today_signals)
+    asset_audit: Dict[str, Dict[str, Any]] = {}
+    for asset in TARGET_ASSETS:
+        feat = features_by_key[asset.key]
+        outcome = outcomes_by_key[asset.key]
+        actual_dates = feat.index[~feat["is_synthetic"].to_numpy(dtype=bool)]
+        oos_start_idx = int(feat.index.searchsorted(pd.Timestamp(outcome.oos_split_date), side="left"))
+        actual_start = actual_dates[0].strftime("%Y-%m-%d") if len(actual_dates) else None
+        actual_end = actual_dates[-1].strftime("%Y-%m-%d") if len(actual_dates) else None
+        champion_genome = outcome.champion_genome.to_dict()
+        challenger_genome = outcome.challenger_genome.to_dict()
+        asset_audit[asset.key] = {
+            "data": {
+                "feature_sha256": fingerprint_frame(feat),
+                "rows": int(len(feat)),
+                "start_date": feat.index[0].strftime("%Y-%m-%d"),
+                "end_date": feat.index[-1].strftime("%Y-%m-%d"),
+                "actual_rows": int(len(actual_dates)),
+                "actual_start_date": actual_start,
+                "actual_end_date": actual_end,
+            },
+            "oos": {
+                "split_date": outcome.oos_split_date,
+                "end_date": feat.index[-1].strftime("%Y-%m-%d"),
+                "rows": max(0, len(feat) - oos_start_idx),
+                "promotion_verdict": outcome.promotion_verdict,
+                "promotion_reason": outcome.promotion_reason,
+                "generation_count": outcome.generation_count,
+                "champion_genome_sha256": fingerprint_json(champion_genome),
+                "challenger_genome_sha256": fingerprint_json(challenger_genome),
+                "champion_genome": champion_genome,
+                "challenger_genome": challenger_genome,
+                "champion_metrics": outcome.champion_oos_metrics,
+                "challenger_metrics": outcome.challenger_oos_metrics,
+                "buy_and_hold_metrics": outcome.bh_oos_metrics,
+            },
+        }
+    run_config = {
+        "mode": "EVOLVE" if evolve else "DAILY_SIGNAL",
+        "force_refresh": bool(force_refresh),
+        "generations": int(generations),
+        "population_size": int(population_size),
+        "seed": int(seed),
+        "wf_oos_ratio": float(EVOLUTION_POLICY["wf_oos_ratio"]),
+        "target_assets": [asset.key for asset in TARGET_ASSETS],
+        "cash_yield_enabled": True,
+        "runtime_versions": {
+            "python": platform.python_version(),
+            "numpy": np.__version__,
+            "pandas": pd.__version__,
+            "scikit_learn": sklearn.__version__,
+        },
+    }
     evo_summary = {
         "market_date": market_date,
         "mode": "EVOLVE" if evolve else "DAILY_SIGNAL",
@@ -360,7 +447,11 @@ def run_full_pipeline(
         "avg_oos_mdd_pct": round(
             float(np.mean([v.champion_oos_metrics["mdd_pct"] for v in outcomes_by_key.values()])), 2
         ),
+        "run_config": run_config,
+        "source_revision": source_revision(ROOT_DIR),
+        "assets": asset_audit,
     }
+    evo_summary["experiment_fingerprint"] = fingerprint_json(evo_summary)
     evo_history = record_evolution_run(evo_summary)
 
     snapshot = {
@@ -382,7 +473,12 @@ def run_full_pipeline(
         },
         "assets": assets_payload,
         "portfolios": portfolios,
-        "evolution_history": evo_history[-30:][::-1],
+        # The append-only audit log retains per-asset genomes and data fingerprints;
+        # keep the dashboard's compact history to summary fields only.
+        "evolution_history": [
+            {key: value for key, value in row.items() if key != "assets"}
+            for row in evo_history[-30:][::-1]
+        ],
         "signal_ledger_tail": ledger_rows[-50:][::-1],
     }
 

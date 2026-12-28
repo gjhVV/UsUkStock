@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import math
+import zlib
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -400,6 +401,11 @@ def _oos_composite_score(metrics: Dict[str, Any]) -> float:
     return float(1.4 * min(calmar, 4.0) + 0.9 * min(sharpe, 3.0) + 0.025 * cagr + 0.020 * alpha - mdd_pen)
 
 
+def _stable_asset_seed(seed: int, asset_key: str) -> int:
+    """Derive a repeatable per-asset seed independent of Python hash randomization."""
+    return int(seed) + zlib.crc32(asset_key.encode("utf-8"))
+
+
 def evolve_asset_strategy(
     feat: pd.DataFrame,
     asset: AssetSpec,
@@ -411,7 +417,7 @@ def evolve_asset_strategy(
     seed: int = 42,
 ) -> EvolutionOutcome:
     """Run Purged Walk-Forward Genetic Evolution and apply Champion vs Challenger guardrail."""
-    rng = np.random.default_rng(seed + abs(hash(asset.key)) % 10000)
+    rng = np.random.default_rng(_stable_asset_seed(seed, asset.key))
     n = len(feat)
     warmup = min(210, max(40, n // 8))
     usable = n - warmup

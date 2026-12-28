@@ -16,6 +16,8 @@ from usuk_quant.data.synthetic import build_extended_leveraged_series
 from usuk_quant.engine.backtester import run_backtest
 from usuk_quant.engine.genome import StrategyGenome, default_genome_for_leverage, generate_artistic_weights
 from usuk_quant.evolution.ml_predictor import run_purged_walk_forward_ml
+from usuk_quant.evolution.genetic_evolver import _stable_asset_seed
+from usuk_quant.evolution.ledger import fingerprint_frame, record_evolution_run
 from usuk_quant.indicators.quant_signals import (
     ML_FEATURE_COLS,
     build_asset_feature_frame,
@@ -108,6 +110,29 @@ def test_indicators_strict_zero_leakage():
     )
 
 
+def test_strategy_weights_strict_zero_leakage():
+    """Changing every future input must not alter a strategy weight decided today."""
+    raw = _make_mock_universe(periods=450)
+    asset = ASSET_BY_KEY["TQQQ"]
+    feat = build_asset_feature_frame(asset, raw[asset.ticker], raw)
+    shocked = feat.copy()
+    cutoff = 320
+    rng = np.random.default_rng(71)
+    for col in shocked.select_dtypes(include=[np.number]).columns:
+        shocked.loc[shocked.index[cutoff + 1 :], col] = rng.normal(
+            loc=0.0, scale=100.0, size=len(shocked) - cutoff - 1
+        )
+    probs = np.linspace(0.1, 0.9, len(feat))
+    shocked_probs = probs.copy()
+    shocked_probs[cutoff + 1 :] = 1.0 - shocked_probs[cutoff + 1 :]
+    genome = default_genome_for_leverage(asset.leverage)
+
+    original_weights, *_ = generate_artistic_weights(feat, genome, ml_probs=probs, leverage=asset.leverage)
+    shocked_weights, *_ = generate_artistic_weights(shocked, genome, ml_probs=shocked_probs, leverage=asset.leverage)
+
+    np.testing.assert_allclose(original_weights[: cutoff + 1], shocked_weights[: cutoff + 1], rtol=0.0, atol=0.0)
+
+
 def test_uk_lse_timezone_lag_no_same_day_us_peek():
     """On live UK LSE bars (is_synthetic=False), US close for day t must NEVER leak into LSE row t."""
     raw = _make_mock_universe(periods=450)
@@ -149,6 +174,21 @@ def test_synthetic_extension_preserves_real_exchange_bars():
     np.testing.assert_allclose(live_part["close"].to_numpy(), actual["close"].to_numpy(), rtol=1e-12)
 
 
+def test_precomputed_underlying_indicators_preserve_feature_frame():
+    """Sharing one underlying feature frame across related assets must be result-neutral."""
+    raw = _make_mock_universe(periods=450)
+    asset = ASSET_BY_KEY["QQQ5_L"]
+    ext, _ = build_extended_leveraged_series(asset, raw[asset.ticker], raw[asset.underlying], raw["BIL"])
+    macro = compute_macro_indicators(raw)
+    underlying = compute_underlying_indicators(raw[asset.underlying], prefix="u_")
+
+    calculated = build_asset_feature_frame(asset, ext, raw, macro_df=macro)
+    shared = build_asset_feature_frame(asset, ext, raw, macro_df=macro, underlying_indicators=underlying)
+
+    pd.testing.assert_frame_equal(calculated, shared)
+    assert fingerprint_frame(calculated) == fingerprint_frame(shared)
+
+
 def test_bad_tick_repair_guard():
     """Isolated 10x Yahoo data typo that reverts next day should be cleanly interpolated."""
     df = _make_mock_ohlcv(periods=30, seed=5)
@@ -187,6 +227,35 @@ def test_purged_walk_forward_ml_invariants():
     if ml.feature_importances:
         abs_w = [f["abs_weight"] for f in ml.feature_importances]
         assert abs_w == sorted(abs_w, reverse=True)
+
+
+def test_evolution_asset_seed_is_stable():
+    """The same global seed and asset key must yield the same RNG seed on every process."""
+    assert _stable_asset_seed(42, "SOXL4_L") == 3_386_242_616
+    assert _stable_asset_seed(42, "SOXL4_L") == _stable_asset_seed(42, "SOXL4_L")
+    assert _stable_asset_seed(42, "SOXL4_L") != _stable_asset_seed(42, "QQQ5_L")
+
+
+def test_experiment_fingerprint_tracks_frame_schema_and_values():
+    frame = pd.DataFrame({"close": [10.0, 11.0]}, index=pd.date_range("2025-01-01", periods=2))
+    assert fingerprint_frame(frame) == fingerprint_frame(frame.copy())
+    changed_value = frame.copy()
+    changed_value.iloc[1, 0] = 12.0
+    assert fingerprint_frame(frame) != fingerprint_frame(changed_value)
+    changed_schema = frame.astype({"close": "float32"})
+    assert fingerprint_frame(frame) != fingerprint_frame(changed_schema)
+
+
+def test_evolution_ledger_keeps_distinct_same_day_experiments(tmp_path):
+    path = tmp_path / "evolution.jsonl"
+    base = {"market_date": "2025-01-02", "mode": "EVOLVE"}
+    record_evolution_run({**base, "experiment_fingerprint": "run-a", "score": 1}, path=path)
+    record_evolution_run({**base, "experiment_fingerprint": "run-b", "score": 2}, path=path)
+    rows = record_evolution_run({**base, "experiment_fingerprint": "run-a", "score": 3}, path=path)
+
+    assert len(rows) == 2
+    scores = {row["experiment_fingerprint"]: row["score"] for row in rows}
+    assert scores == {"run-a": 3, "run-b": 2}
 
 
 def test_dashboard_snapshot_contract():

@@ -1,0 +1,67 @@
+//@version=6
+indicator("UsUk Core Parity Check", shorttitle="UsUk Core", overlay=false)
+
+// This is a chart-side diagnostic for only the Python engine's trend/volatility
+// base layer. It does not reproduce the complete strategy or its target weight.
+
+string underlying = input.symbol("NASDAQ:SOXX", "Underlying symbol")
+bool usePriorUsClose = input.bool(false, "LSE chart: use prior US session")
+int anchorLength = input.int(200, "Trend SMA length", options=[150, 200, 220])
+float entryBufferPct = input.float(1.2, "Trend entry buffer (%)", step=0.1)
+float exitBufferPct = input.float(-2.2, "Trend exit buffer (%)", step=0.1)
+float volTargetAnn = input.float(28.0, "Annualized volatility target (%)", minval=15, maxval=50)
+float volScalePower = input.float(1.2, "Volatility scaling power", minval=0.25, maxval=2.2, step=0.05)
+
+if not timeframe.isdaily
+    runtime.error("Use this parity diagnostic on a 1D chart. Python decisions are daily close based.")
+
+currentValues() =>
+    float logReturn = math.log(close / close[1])
+    float realizedVol = ta.stdev(logReturn, 20, true) * math.sqrt(252.0) * 100.0
+    [close, ta.sma(close, anchorLength), realizedVol]
+
+priorValues() =>
+    float logReturn = math.log(close / close[1])
+    float realizedVol = ta.stdev(logReturn, 20, true) * math.sqrt(252.0) * 100.0
+    [close[1], ta.sma(close, anchorLength)[1], realizedVol[1]]
+
+[currentClose, currentSma, currentVol] = request.security(
+    underlying, "D", currentValues(), gaps=barmerge.gaps_off, lookahead=barmerge.lookahead_off)
+[priorClose, priorSma, priorVol] = request.security(
+    underlying, "D", priorValues(), gaps=barmerge.gaps_off, lookahead=barmerge.lookahead_on)
+
+float sourceClose = usePriorUsClose ? priorClose : currentClose
+float sourceSma = usePriorUsClose ? priorSma : currentSma
+float sourceVol = usePriorUsClose ? priorVol : currentVol
+float distanceSmaPct = (sourceClose / sourceSma - 1.0) * 100.0
+float volForSizing = math.max(sourceVol, 5.0)
+
+var bool inBullTrend = false
+if not na(distanceSmaPct)
+    if not inBullTrend and distanceSmaPct >= entryBufferPct
+        inBullTrend := true
+    else if inBullTrend and distanceSmaPct <= exitBufferPct
+        inBullTrend := false
+
+float coreWeightPct = inBullTrend ? math.min(100.0, math.pow(volTargetAnn / volForSizing, volScalePower) * 100.0) : 0.0
+plot(coreWeightPct, "Trend + volatility core proxy (%)", color=color.aqua, linewidth=2)
+plot(distanceSmaPct, "Underlying distance from anchor SMA (%)", color=color.orange)
+hline(0, "Zero / cash core", color=color.gray)
+
+bool enteredTrend = inBullTrend and not inBullTrend[1]
+bool exitedTrend = not inBullTrend and inBullTrend[1]
+alertcondition(enteredTrend and barstate.isconfirmed, "Core trend entered", "Underlying crossed the core trend entry threshold. Review the Python signal before acting.")
+alertcondition(exitedTrend and barstate.isconfirmed, "Core trend exited", "Underlying crossed the core trend exit threshold. Review the Python signal before acting.")
+
+var table status = table.new(position.top_right, 2, 5, border_width=1)
+if barstate.islast
+    table.cell(status, 0, 0, "Underlying", text_color=color.white, bgcolor=color.rgb(40, 48, 60))
+    table.cell(status, 1, 0, underlying)
+    table.cell(status, 0, 1, "US close alignment", text_color=color.white, bgcolor=color.rgb(40, 48, 60))
+    table.cell(status, 1, 1, usePriorUsClose ? "Previous completed US session" : "Current daily session")
+    table.cell(status, 0, 2, "20D realized vol", text_color=color.white, bgcolor=color.rgb(40, 48, 60))
+    table.cell(status, 1, 2, na(sourceVol) ? "warming up" : str.tostring(sourceVol, "#.0") + "%")
+    table.cell(status, 0, 3, "LSE lag check", text_color=color.white, bgcolor=color.rgb(40, 48, 60))
+    table.cell(status, 1, 3, syminfo.prefix == "LSE" and not usePriorUsClose ? "ENABLE prior US session" : "OK")
+    table.cell(status, 0, 4, "Scope", text_color=color.white, bgcolor=color.rgb(40, 48, 60))
+    table.cell(status, 1, 4, "Core diagnostic; not full strategy weight")

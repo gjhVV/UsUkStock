@@ -61,3 +61,10 @@ python scripts/run_pipeline.py --mode daily --force-refresh
 
 - **GitHub Actions** ([`.github/workflows/daily_evolve.yml`](.github/workflows/daily_evolve.yml)): 매주 평일 22:30 UTC (한국시간 오전 07:30, 영국·미국 장 마감 직후) 자동 실행되어 최신 데이터 수집, AI 진화, 테스트 검증, `data/` 스냅샷 커밋을 수행합니다.
 - **GitHub Pages**: 저장소 `Settings → Pages → Deploy from a branch (main / root)`를 활성화하면 `index.html` 대시보드가 즉시 서비스됩니다.
+
+## TradingView 코어 대조 지표
+
+`tradingview/usuk_core_parity.pine`은 기초자산의 추세·20일 변동성 코어만 차트에
+표시하는 일봉 진단 지표입니다. 전체 Python 목표 비중을 복제하지 않으며 알림도
+주문을 실행하지 않습니다. 설정과 LSE 전일 미국 종가 정렬 방법은
+[`docs/TRADINGVIEW_INTEGRATION.md`](docs/TRADINGVIEW_INTEGRATION.md)를 참고하세요.

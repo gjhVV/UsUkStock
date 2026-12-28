@@ -343,11 +343,17 @@ def build_asset_feature_frame(
     asset_df: pd.DataFrame,
     raw_data: Dict[str, pd.DataFrame],
     macro_df: pd.DataFrame | None = None,
+    underlying_indicators: pd.DataFrame | None = None,
 ) -> pd.DataFrame:
     """Build complete strictly-causal feature matrix aligned to `asset_df.index`."""
     df = asset_df.sort_index().copy()
     u_raw = raw_data[asset.underlying].sort_index()
-    u_ind = compute_underlying_indicators(u_raw, prefix="u_")
+    if underlying_indicators is None:
+        u_ind = compute_underlying_indicators(u_raw, prefix="u_")
+    else:
+        if not underlying_indicators.index.equals(u_raw.index):
+            raise ValueError(f"Precomputed indicators are not aligned to {asset.underlying}")
+        u_ind = underlying_indicators
     mac_ind = macro_df if macro_df is not None else compute_macro_indicators(raw_data)
 
     # Strictly align US underlying + macro respecting LSE timezone lag

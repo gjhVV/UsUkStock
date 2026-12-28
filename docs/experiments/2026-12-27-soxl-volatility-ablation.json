@@ -1,0 +1,155 @@
+{
+  "experiment": "SOXL.L live-listing volatility-target ablation",
+  "live_start": "2024-04-08",
+  "oos_start": "2026-03-03",
+  "oos_end": "2026-12-24",
+  "live_bars": 689,
+  "feature_sha256": "53ba8b73d635f9eef3806f209df9cf85d0ecb9145929859ba44c96fa2d4fe0ad",
+  "source_revision": {
+    "commit": "74f8124f06c398e7b5efbad72b72f02f96656762",
+    "code_working_tree_clean": false
+  },
+  "run_config": {
+    "asset_key": "SOXL4_L",
+    "split_fraction": 0.7,
+    "candidate_metric_order": [
+      "calmar",
+      "cagr_pct"
+    ],
+    "vol_target_grid": [
+      20.0,
+      24.0,
+      28.0,
+      32.0,
+      36.0
+    ],
+    "runtime_versions": {
+      "python": "3.12.14",
+      "numpy": "2.3.5",
+      "pandas": "2.2.3",
+      "scikit_learn": "1.8.0"
+    }
+  },
+  "in_sample_grid": [
+    {
+      "vol_target_ann": 20.0,
+      "calmar": -0.155,
+      "cagr_pct": -12.96
+    },
+    {
+      "vol_target_ann": 24.0,
+      "calmar": -0.162,
+      "cagr_pct": -13.95
+    },
+    {
+      "vol_target_ann": 28.0,
+      "calmar": -0.171,
+      "cagr_pct": -14.82
+    },
+    {
+      "vol_target_ann": 32.0,
+      "calmar": -0.171,
+      "cagr_pct": -14.92
+    },
+    {
+      "vol_target_ann": 36.0,
+      "calmar": -0.208,
+      "cagr_pct": -18.54
+    }
+  ],
+  "incumbent_vol_target_ann": 28.0,
+  "selected_vol_target_ann": 20.0,
+  "incumbent_genome_sha256": "264404ba580dd0aa266f74f291440d70005d78163e49fefb5f0893ff1a61e4dd",
+  "candidate_genome_sha256": "8df83cf40aa74987707609a044deb929a55dc7f08a081a20796b963e1f479d9f",
+  "oos": {
+    "asset": {
+      "incumbent": {
+        "total_return_pct": 60.89,
+        "cagr_pct": 78.41,
+        "alpha_cagr_pct": 151.97,
+        "mdd_pct": -65.28,
+        "sharpe": 1.083,
+        "calmar": 1.201,
+        "bh_calmar": -0.754,
+        "trade_count": 0
+      },
+      "candidate": {
+        "total_return_pct": 86.44,
+        "cagr_pct": 113.48,
+        "alpha_cagr_pct": 187.04,
+        "mdd_pct": -51.26,
+        "sharpe": 1.321,
+        "calmar": 2.214,
+        "bh_calmar": -0.754,
+        "trade_count": 0
+      },
+      "oos_cagr_delta_pct": 35.07,
+      "oos_calmar_delta": 1.013
+    },
+    "uk_turbo_actual": {
+      "incumbent": {
+        "days": 207,
+        "years": 0.82,
+        "total_return_pct": 34.97,
+        "cagr_pct": 44.06,
+        "bh_total_return_pct": -42.66,
+        "bh_cagr_pct": -49.2,
+        "alpha_cagr_pct": 93.26,
+        "pure_cash_total_return_pct": 34.22,
+        "pure_cash_cagr_pct": 43.08,
+        "mdd_pct": -76.6,
+        "bh_mdd_pct": -92.4,
+        "mdd_reduction_pct": 15.8,
+        "sharpe": 0.91,
+        "bh_sharpe": 0.408,
+        "sortino": 0.913,
+        "calmar": 0.575,
+        "bh_calmar": -0.532,
+        "exposure_pct": 82.1,
+        "annual_turnover": 14.32,
+        "total_cost_drag_pct": 2.94,
+        "trade_count": 0,
+        "closed_rounds": 0,
+        "trades_per_year": 0.0,
+        "win_rate_pct": 0.0,
+        "profit_factor": 0.0,
+        "avg_win_pct": 0.0,
+        "avg_loss_pct": 0.0
+      },
+      "candidate": {
+        "days": 207,
+        "years": 0.82,
+        "total_return_pct": 37.58,
+        "cagr_pct": 47.46,
+        "bh_total_return_pct": -42.66,
+        "bh_cagr_pct": -49.2,
+        "alpha_cagr_pct": 96.65,
+        "pure_cash_total_return_pct": 36.81,
+        "pure_cash_cagr_pct": 46.46,
+        "mdd_pct": -75.39,
+        "bh_mdd_pct": -92.4,
+        "mdd_reduction_pct": 17.01,
+        "sharpe": 0.921,
+        "bh_sharpe": 0.408,
+        "sortino": 0.928,
+        "calmar": 0.63,
+        "bh_calmar": -0.532,
+        "exposure_pct": 82.1,
+        "annual_turnover": 14.23,
+        "total_cost_drag_pct": 2.92,
+        "trade_count": 0,
+        "closed_rounds": 0,
+        "trades_per_year": 0.0,
+        "win_rate_pct": 0.0,
+        "profit_factor": 0.0,
+        "avg_win_pct": 0.0,
+        "avg_loss_pct": 0.0
+      },
+      "oos_cagr_delta_pct": 3.4,
+      "oos_calmar_delta": 0.055
+    }
+  },
+  "promotion_recommendation": "PROMOTE_CANDIDATE",
+  "champion_registry_modified": false,
+  "experiment_fingerprint": "83d145f2f84c0bf00cb36d65ba362eb944063b70df4939a0e5687728220649df"
+}
