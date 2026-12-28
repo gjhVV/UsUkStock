@@ -383,14 +383,33 @@
     "promotion_reason": "SOXL.L live-listing OOS ablation promoted vol_target_ann=20.0: asset CAGR +35.07pp / Calmar +1.013; UK portfolio CAGR +3.40pp / Calmar +0.055; experiment=83d145f2f84c0bf00cb36d65ba362eb944063b70df4939a0e5687728220649df",
     "oos_split_date": "2026-03-03",
     "oos_metrics": {
+      "days": 207,
+      "years": 0.82,
       "total_return_pct": 86.44,
       "cagr_pct": 113.48,
+      "bh_total_return_pct": -66.47,
+      "bh_cagr_pct": -73.56,
       "alpha_cagr_pct": 187.04,
+      "pure_cash_total_return_pct": 82.7,
+      "pure_cash_cagr_pct": 108.27,
       "mdd_pct": -51.26,
+      "bh_mdd_pct": -97.55,
+      "mdd_reduction_pct": 46.29,
       "sharpe": 1.321,
+      "bh_sharpe": 0.55,
+      "sortino": 1.241,
       "calmar": 2.214,
       "bh_calmar": -0.754,
-      "trade_count": 0
+      "exposure_pct": 32.4,
+      "annual_turnover": 18.64,
+      "total_cost_drag_pct": 3.83,
+      "trade_count": 51,
+      "closed_rounds": 28,
+      "trades_per_year": 62.1,
+      "win_rate_pct": 46.4,
+      "profit_factor": 6.69,
+      "avg_win_pct": 132.39,
+      "avg_loss_pct": -17.15
     },
     "generation_curve": [
       {
@@ -484,6 +503,11 @@
       "moe_calm_boost": 0.0,
       "moe_stress_dampen": 1.0,
       "pulse_ftd_boost": 0.0
+    },
+    "oos_metrics_source": {
+      "report": "docs/experiments/2026-12-28-soxl-replay.json",
+      "experiment_fingerprint": "565d6d190cf21069935f2a21e1192d0847fc701de68e851528eef29d43bea020",
+      "parent_id": "83d145f2f84c0bf00cb36d65ba362eb944063b70df4939a0e5687728220649df"
     }
   },
   "SMH3_L": {

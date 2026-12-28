@@ -33,7 +33,7 @@
   1. **Coordinate/Block Micro-Mutation** ([`genetic_evolver.py`](../src/usuk_quant/evolution/genetic_evolver.py)): 기존 Champion의 ~90%를 고정하고 1~2개 응집 블록만 정밀 변이하는 50% 마이크로 탐색 트랙 도입.
   2. **10일 손절생존 Purged Walk-Forward Meta-Labeling** ([`ml_predictor.py`](../src/usuk_quant/evolution/ml_predictor.py), [`genome.py`](../src/usuk_quant/engine/genome.py)): 기존 20개 최적 ML 피처를 유지(24개 확장 시 다중공선성으로 AUC 하락 확인 후 원복)하고, 10일 엠바고 기반 단기 손절생존·변동성제어 Meta-Labeler(전 종목 OOS AUC `0.729~0.755`, 5/5 ACTIVE)로 동적 베팅 사이즈(`meta_weight`) 조절.
   3. **국면별 2-Expert MoE + MAP-Elites 아카이브** ([`genome.py`](../src/usuk_quant/engine/genome.py), [`genetic_evolver.py`](../src/usuk_quant/evolution/genetic_evolver.py)): 강세 안정 전문가(`moe_calm_boost`)와 변동성 방어 전문가(`moe_stress_dampen`)를 ML 확률로 소프트 블렌딩하고, 세대마다 `Calm Elite × Stress Elite` 교배 수행.
-  4. **드리프트 감지 적응형 세대 확장** ([`pipeline.py`](../src/usuk_quant/pipeline.py)): 변동성/백워데이션/Brier 드리프트 감지 시 진화 세대를 자동 확장(`+4`세대). IS 폴드 가중치는 2020~2021 과적합 방지를 위해 균형 다중사이클(`0.50 full + 0.35 mean + 0.15 min`) 유지.
+  4. **드리프트 감지**는 시장 상태를 알리는 진단에 사용한다. 2026-12-28부터 최종 평가 구간이 탐색량에 영향을 주지 않도록 사용자가 지정한 세대 수를 고정한다.
 
 ### 7. PRISM-INSIGHT 정밀 분석 기반 5대 클린룸 업그레이드
 - **결정**:
@@ -59,6 +59,13 @@
 | `H-2026-08` | 2026-12-26 | 별도 `SQQQ` **`CORRECTION + VIX≥22 + QQQ<SMA50 + 10일선 실패반등 재이탈` + 3일 무진전 청산** | 16y·OOS 순수 CAGR > 0, Payoff ≥ 2.0, 2020·2022 플러스 | 16y 순수 `+0.32%`(BIL `+1.76%`), OOS `+1.80%`(BIL `+5.81%`), Payoff `4.89x`, 2020 `+43.7%`, 2022 `+27.7%` (노출 `2.1%`, 14건) | **ADOPTED (SEPARATE SLEEVE)** | 코어 정배율과 완전 분리, 표본 14건 소규모 관측 병행 |
 | `H-2026-09` | 2026-12-26 | 비상관 매크로 분산 **올웨더 `US+UK 75% + 금 추세(GLD>SMA100 & ROC20>0, else BIL) 25%`** (`D6`) | 16y·OOS Sharpe & Calmar 동시 개선 + MDD 대폭 축소 | 16y MDD `-66.4%→-51.8%`(**+14.6%p 방어**), 16y Calmar `0.79→0.83`, OOS Sharpe `0.91→0.99`, OOS Calmar `0.68→0.85`, 2022 `-35.3%→-21.6%` | **ADOPTED (`all_weather_macro`)** | 기존 4개 포트폴리오 보존, 5번째 올웨더 포트폴리오 추가 |
 | `H-2026-10` | 2026-12-26 | 유휴 현금 `GLD + TLT` 장기국채 동일비중 분산(`D4`) | OOS Sharpe·Calmar 개선 | 2022~2024 금리상승기 장기국채 부진으로 OOS Calmar `0.68→0.66` 하락 | **REJECTED** | 장기국채(`TLT`) 제외, `GLD` 금 추세 + `BIL` 단기국채 조합 채택 |
+| `H-2026-11` | 2026-12-28 | SOXL.L v2의 변동성 목표 20% | 자산과 영국 조합의 실상장 CAGR·Calmar 상승 | 207일 재계산에서 자산 +35.07%p 및 +1.013, 조합 +3.40%p 및 +0.055 | **유지** | v1 목표 28%, 새 63일 관찰 대기 |
+
+### 검증 방식 변경
+
+- 두 모델의 활성화는 재학습 시점 전에 결과가 확정된 예측으로 판정한다. 전체 기간 AUC와 Brier는 보고용이다. 같은 날짜의 최초 신호는 이후 연구가 덮어쓸 수 없다.
+- 후보와 기존 전략의 같은 구간 성과를 보관한다. 비용과 회전율은 종목별 T+1 체결 비중 변화로 계산한다. 점수가 올라도 실제 Calmar와 CAGR이 기준을 통과해야 한다.
+- [재계산 보고서와 다음 검증 계획](experiments/2026-12-28-research-validation.md)에 자료 구간, 재현 명령, 기각 근거를 남겼다.
 
 ---
 
@@ -93,3 +100,6 @@
 ### 6. Market Pulse 조정장 감속(`M1~M3`) · 약세장 강제 FTD(`M4~M5`) · `SQQQ` 단순 이탈(-5~6% 손절)
 - **실패 이유**: `H-2026-04`, `H-2026-05`, `H-2026-07` 참조. 3x~5x 레버리지 ETF에서는 조정장 진입 후 비중을 추가로 깎으면 V자 반등을 놓쳐 OOS Calmar가 급락(`0.600→0.481`)하며, `SQQQ` 단순 이탈 + 5~6% 손절은 일간 노이즈로 승률이 14~21%에 그쳐 16년 누적 손실.
 
+### 7. 2026-12-24 종가 기준 후보 5개 일괄 교체
+일반 진화 10세대 × 28개 후보와 장외 연구 한 라운드에서 승격된 후보는 없었다.
+기존 전략보다 Calmar와 CAGR이 낮았고 SMH3.L 후보는 단순 보유에도 미달했다. 동일 결과를 새 증거로 중복 집계하지 않는다.

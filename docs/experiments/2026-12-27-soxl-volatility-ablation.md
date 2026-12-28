@@ -41,6 +41,10 @@ guardrail is breached; do not widen the grid based on this same holdout.
 
 ## Reproduction
 
+The [fixed-window replay](2026-12-28-research-validation.md) preserves the
+original controls and corrects the trade counts and portfolio cost summary.
+The JSON above is the original historical record.
+
 ```bash
-/workspace/.venv/bin/python scripts/ablation_uk_alpha.py --output /tmp/uk_alpha_ablation.json
+python scripts/ablation_uk_alpha.py --mode replay --output /tmp/uk_alpha_ablation.json
 ```

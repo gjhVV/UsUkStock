@@ -38,7 +38,6 @@ holidays, and data revisions can still create small differences from the
 Python/Yahoo inputs. Compare the selected underlying, date, SMA distance, and
 20-day volatility before treating a mismatch as a strategy issue.
 
-The current cloud instance still has not published the Yahoo Finance allow rule,
-so live end-to-end parity against fresh Python data has not been established.
-This Pine diagnostic is an observability surface; any future strategy change
-still needs the Python walk-forward/OOS experiment and promotion guardrails.
+The cloud runtime can fetch Yahoo Finance daily bars. TradingView compilation
+and chart-by-chart comparison remain unverified. The diagnostic cannot place
+orders. Strategy changes still require the Python walk-forward checks.

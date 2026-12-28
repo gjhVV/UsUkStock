@@ -18,8 +18,7 @@
 
 ## 현재 Codex 진행 상태
 
-Antigravity를 사용할 수 없는 동안 Codex가 현재 브랜치의 백엔드·실험·TradingView
-대조 경로 통합을 주도한다. OOS 근거가 없는 상태에서 champion은 바꾸지 않는다.
+전략 승격은 같은 구간에서 기존 전략과 후보를 다시 계산한 결과로 결정한다.
 
 - 완료: 안정 seed, underlying 지표 재사용, 진화 실험 지문/런타임 provenance, 전략
   미래 입력 교란 회귀 테스트, SOXL.L OOS 아블레이션 실행 및 champion v2 승격.
@@ -27,9 +26,9 @@ Antigravity를 사용할 수 없는 동안 Codex가 현재 브랜치의 백엔�
 - 완료: Yahoo Finance 접근을 게시된 환경에서 확인했고, SOXL.L OOS와 UK 실제
   포트폴리오 비교가 모두 사전 승격 기준을 통과했다. 결과 JSON과 다음 가설은
   `docs/experiments/2026-12-27-soxl-volatility-ablation.md`에 보관했다.
-- 다음 검증: champion v2 설정을 고정해 새로 쌓이는 out-of-time 데이터에서 성능·
-  회전율·비용을 추적한다. TradingView Pine은 차트에서 컴파일하고 Python 지표와
-  대조해야 완료로 처리한다.
+- [207일 재계산과 5종목 진화 검증](experiments/2026-12-28-research-validation.md)을 완료했다.
+- 일간 실행이 `research_lab.soxl_followup`에 2026-12-24 이후 첫 63거래일을 추적한다.
+  거래일이 모이면 v1과 v2를 한 번 더 비교한다. TradingView 차트 컴파일과 수치 대조는 아직 확인하지 않았다.
 
 ## Milestone 1: 영국장 실상장 구간(2024~) 알파 부스트 연구 (`feat/codex-uk-alpha`)
 - [x] `SOXL.L`(4x, 2024-04 상장) 및 `uk_turbo_actual`의 실상장 구간 OOS 아블레이션 실행

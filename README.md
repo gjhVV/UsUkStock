@@ -57,9 +57,23 @@ python scripts/run_pipeline.py --mode evolve --generations 10 --population 28
 python scripts/run_pipeline.py --mode daily --force-refresh
 ```
 
+## 실험 검증과 재현
+
+일간 실행은 같은 날짜의 최초 신호를 보존한다. 주 모델과 보조 모델은 각각 과거에 결과가 확정된 예측으로만 활성화한다.
+후보는 같은 기간에 평가한 기존 전략보다 연복리수익률과 Calmar가 모두 개선돼야 하며, 추가 비용·표본 기준도 충족해야 한다.
+[SOXL.L 검증 보고서](docs/experiments/2026-12-28-research-validation.md)에서 과거 207일 재계산과 다음 63거래일의 검증 계획을 확인할 수 있다.
+
+```bash
+# 캐시에 저장된 시세만 사용해 기존 실험의 두 설정 비교
+python scripts/ablation_uk_alpha.py --mode replay --cache-only --output /tmp/soxl-replay.json
+
+# 2026-12-24 이후 새로 관측된 거래일 확인
+python scripts/ablation_uk_alpha.py --mode forward --output /tmp/soxl-forward.json
+```
+
 ## GitHub Pages & 자동화
 
-- **GitHub Actions** ([`.github/workflows/daily_evolve.yml`](.github/workflows/daily_evolve.yml)): 매주 평일 22:30 UTC (한국시간 오전 07:30, 영국·미국 장 마감 직후) 자동 실행되어 최신 데이터 수집, AI 진화, 테스트 검증, `data/` 스냅샷 커밋을 수행합니다.
+- **GitHub Actions** ([`.github/workflows/daily_evolve.yml`](.github/workflows/daily_evolve.yml)): 매주 평일 22:30 UTC (한국시간 오전 07:30, 영국·미국 장 마감 직후) 실행해 기존 전략의 일간 신호를 갱신합니다. [장외 연구](.github/workflows/offhours_research.yml)가 별도로 후보를 검증하고 다음 실험을 선택합니다.
 - **GitHub Pages**: 저장소 `Settings → Pages → Deploy from a branch (main / root)`를 활성화하면 `index.html` 대시보드가 즉시 서비스됩니다.
 
 ## TradingView 코어 대조 지표

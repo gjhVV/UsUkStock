@@ -109,3 +109,25 @@ def test_research_uses_matched_incumbent_and_reuses_models(tmp_path, monkeypatch
     assert fingerprint_json(row["incumbent_genome"] | row["changed_genes"]) == row["challenger_sha256"]
     assert proposed_champions(registry, {key: outcome}) == registry
     assert json.loads(paths["champions_path"].read_text()) == registry
+
+
+def test_snapshot_contract_links_strategy_history_and_replay():
+    registry = json.loads((DATA_DIR / "champions.json").read_text())
+    snapshot = json.loads((DATA_DIR / "dashboard_snapshot.json").read_text())
+    history = json.loads((DATA_DIR / "evolution_history.jsonl").read_text().splitlines()[-1])
+    assert snapshot["evolution_history"][0]["experiment_fingerprint"] == history["experiment_fingerprint"]
+    for key, record in registry.items():
+        comparison = history["assets"][key]["oos"]
+        genome_id = fingerprint_json(record["genome"])
+        assert comparison["champion_genome_sha256"] == genome_id
+        assert comparison["champion_version"] == record["version"]
+        assert comparison["champion_metrics"] == snapshot["assets"][key]["evolution"]["champion_oos_metrics"]
+        source = record.get("oos_metrics_source")
+        if source:
+            report = json.loads((DATA_DIR.parent / source["report"]).read_text())
+            assert report.pop("experiment_fingerprint") == source["experiment_fingerprint"]
+            report.pop("source_revision")
+            assert fingerprint_json(report) == source["experiment_fingerprint"]
+            assert report["candidate_genome_sha256"] == genome_id
+            assert report["oos"]["asset"]["candidate"] == record["oos_metrics"]
+            assert report["gate_verdict"] == "PASS"
