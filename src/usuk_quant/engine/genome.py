@@ -282,10 +282,11 @@ def generate_artistic_weights(
     a_close = feat["a_close"].to_numpy(dtype=float)
     a_atr20 = feat["a_atr20_pct"].to_numpy(dtype=float)
 
-    has_ml = ml_probs is not None and len(ml_probs) == n
-    probs = np.asarray(ml_probs, dtype=float) if has_ml else None
-    has_meta = meta_probs is not None and len(meta_probs) == n
-    m_probs = np.asarray(meta_probs, dtype=float) if has_meta else None
+    probs = np.asarray(ml_probs, dtype=float) if ml_probs is not None and len(ml_probs) == n else None
+    m_probs = np.asarray(meta_probs, dtype=float) if meta_probs is not None and len(meta_probs) == n else None
+    ml_active = np.isfinite(probs) if probs is not None else None
+    meta_active = np.isfinite(m_probs) if m_probs is not None else None
+
 
     in_bull_trend = False
     dip_mode = False
@@ -363,8 +364,10 @@ def generate_artistic_weights(
         mh = macd_hist[i]
         tx = tnx_chg20[i]
         atr_p = a_atr20[i]
-        mp = probs[i] if (has_ml and probs is not None) else 0.5
-        mtp = m_probs[i] if (has_meta and m_probs is not None) else 0.5
+        has_ml = ml_active is not None and ml_active[i]
+        has_meta = meta_active is not None and meta_active[i]
+        mp = probs[i] if has_ml else 0.5
+        mtp = m_probs[i] if has_meta else 0.5
 
         # 1. Hysteresis Macro Trend state
         if not in_bull_trend:
@@ -536,7 +539,7 @@ def generate_artistic_weights(
                         reason_parts.append(f"AI위험경보({mp*100:.0f}%) 방어축소")
 
             # Strategy 3: 2-Expert Mixture-of-Experts (Expert A: Calm Bull Compounder vs Expert B: Stress Defender)
-            if target_w > 0.0 and (moe_calm > 0.001 or moe_stress < 0.999):
+            if has_ml and target_w > 0.0 and (moe_calm > 0.001 or moe_stress < 0.999):
                 g_calm = (mp - 0.45) / 0.25
                 if g_calm < 0.0:
                     g_calm = 0.0

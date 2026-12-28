@@ -7,14 +7,14 @@ Zero-leakage rules:
 - Expanding window retraining every `retrain_step` trading days.
 - Strict embargo gap (`embargo = horizon`) between training cutoff and prediction window so no
   forward label ever overlaps the test period.
-- Latest live model trained on all matured labeled rows (up to `N - horizon`) to score today's market.
+- Activation uses only matured predictions from preceding folds. Live scores use the same schedule.
 """
 
 from __future__ import annotations
 
 import inspect
 from dataclasses import dataclass
-from typing import Any, Dict, List, Tuple
+from typing import Any, Callable, Dict, List, Tuple
 
 import numpy as np
 import pandas as pd
@@ -33,14 +33,25 @@ ENS_WEIGHTS = (0.40, 0.30, 0.30)  # RobustLR, ExtraTrees, RBF-Nystroem Kernel LR
 
 
 @dataclass
-class WalkForwardMLReport:
+class PredictionReport:
     probs: np.ndarray                 # Strictly OOS probability series aligned to feat.index
     oos_auc: float
     oos_brier: float
     oos_samples: int
     model_status: str                 # "ACTIVE" | "SHADOW"
-    status_reason: str
     latest_prob_pct: float
+    active_mask: np.ndarray
+    gate: dict
+
+    @property
+    def strategy_probs(self) -> np.ndarray:
+        """NaN explicitly disables ML-only branches, including the reversal filter."""
+        return np.where(self.active_mask, self.probs, np.nan)
+
+
+@dataclass
+class WalkForwardMLReport(PredictionReport):
+    status_reason: str
     feature_importances: List[Dict[str, Any]]
     latest_top_drivers: List[Dict[str, Any]]
 
@@ -51,6 +62,7 @@ class WalkForwardMLReport:
             "oos_samples": int(self.oos_samples),
             "model_status": self.model_status,
             "status_reason": self.status_reason,
+            "activation_gate": self.gate,
             "latest_prob_pct": round(self.latest_prob_pct, 1),
             "feature_importances": self.feature_importances[:10],
             "latest_top_drivers": self.latest_top_drivers[:4],
@@ -146,6 +158,48 @@ def _fit_and_predict_ensemble(
     return np.clip(p_ens, 0.02, 0.98), (m_lr, m_et, m_rbf)
 
 
+def _quality(y: np.ndarray, raw: np.ndarray) -> tuple[int, float, float]:
+    valid = np.isfinite(y) & np.isfinite(raw)
+    count = int(valid.sum())
+    if count < 40 or np.unique(y[valid]).size < 2:
+        return count, 0.50, 0.25
+    return count, float(roc_auc_score(y[valid], raw[valid])), float(brier_score_loss(y[valid], raw[valid]))
+
+
+def _walk_forward(
+    X: np.ndarray, y: np.ndarray, fit: Callable, horizon: int, embargo: int,
+    min_train_rows: int, retrain_step: int, max_train_window: int, min_labels: int,
+) -> tuple[dict, tuple]:
+    """Gate each block before scoring it. Shadow forecasts still accrue validation evidence."""
+    if min(horizon, min_train_rows, retrain_step, max_train_window) <= 0 or embargo < 0 or not len(y):
+        raise ValueError("Invalid walk-forward window or empty input")
+    warmup, gap = 210, max(horizon, embargo)
+    raw = np.full(len(y), np.nan)
+    active = np.zeros(len(y), dtype=bool)
+    models = ()
+    gate = {"samples": 0, "auc": 0.5, "brier": 0.25}
+    for start in range(warmup + min_train_rows + gap, len(y), retrain_step):
+        end = start - gap
+        train = slice(max(warmup, end - max_train_window), end)
+        valid = np.isfinite(y[train])
+        labels = y[train][valid].astype(int)
+        models = ()
+        count, auc, brier = _quality(y[:end], raw[:end])
+        gate = {"samples": count, "auc": round(auc, 4), "brier": round(brier, 4)}
+        if len(labels) < min_labels or np.unique(labels).size < 2:
+            continue
+        block = slice(start, start + retrain_step)
+        raw[block], models = fit(X[train][valid], labels, X[block])
+        active[block] = count >= 60 and auc >= 0.515 and brier <= EVOLUTION_POLICY["ml_max_brier_score"]
+
+    # Full-period metrics are diagnostics only. They cannot switch earlier signals on or off.
+    samples, auc, brier = _quality(y, raw)
+    probs = np.where(active, raw, 0.5)
+    return dict(probs=probs, active_mask=active, gate=gate, oos_samples=samples, oos_auc=auc,
+                oos_brier=brier, model_status="ACTIVE" if active[-1] else "SHADOW",
+                latest_prob_pct=float(probs[-1] * 100.0)), models
+
+
 def run_purged_walk_forward_ml(
     feat: pd.DataFrame,
     leverage: float = 3.0,
@@ -156,78 +210,22 @@ def run_purged_walk_forward_ml(
     max_train_window: int = 1500,
 ) -> WalkForwardMLReport:
     """Train & predict strictly out-of-sample probabilities via Purged Walk-Forward."""
-    n = len(feat)
     feature_names = [c for c, _ in ML_FEATURE_COLS]
     feature_labels = {c: lbl for c, lbl in ML_FEATURE_COLS}
 
     X = feat[feature_names].replace([np.inf, -np.inf], np.nan).to_numpy(dtype=float)
     y = _compute_forward_labels(feat, horizon=horizon, leverage=leverage)
 
-    oos_probs = np.full(n, 0.5, dtype=float)
-    oos_mask = np.zeros(n, dtype=bool)
-
-    # Warmup first 200 bars (SMA200 stabilized)
-    warmup = min(210, max(60, n // 6))
-    first_pred_start = warmup + min_train_rows + embargo
-
-    if first_pred_start < n:
-        for test_start in range(first_pred_start, n, retrain_step):
-            test_end = min(n, test_start + retrain_step)
-            train_end = test_start - embargo
-            train_start = max(warmup, train_end - max_train_window)
-            X_tr = X[train_start:train_end]
-            y_tr = y[train_start:train_end]
-            valid_tr = np.isfinite(y_tr)
-            X_tr = X_tr[valid_tr]
-            y_tr = y_tr[valid_tr].astype(int)
-
-            if len(y_tr) < 120 or len(np.unique(y_tr)) < 2:
-                continue
-
-            X_te = X[test_start:test_end]
-            preds, _ = _fit_and_predict_ensemble(X_tr, y_tr, X_te)
-            oos_probs[test_start:test_end] = preds
-            oos_mask[test_start:test_end] = True
-
-    # Score OOS quality strictly on matured OOS rows
-    eval_mask = oos_mask & np.isfinite(y)
-    oos_samples = int(np.sum(eval_mask))
-    if oos_samples >= 40 and len(np.unique(y[eval_mask])) >= 2:
-        y_true = y[eval_mask].astype(int)
-        p_eval = oos_probs[eval_mask]
-        oos_auc = float(roc_auc_score(y_true, p_eval))
-        oos_brier = float(brier_score_loss(y_true, p_eval))
-    else:
-        oos_auc = 0.50
-        oos_brier = 0.25
-
-    # Guardrail verdict (inspired by ai-duo/docs/ML_EVOLUTION.md)
-    max_brier = float(EVOLUTION_POLICY["ml_max_brier_score"])
-    if oos_samples < 60:
-        status = "SHADOW"
-        reason = f"OOS 검증 표본 부족({oos_samples}건 < 60건) — SHADOW 모드 유지"
-    elif oos_brier > max_brier or oos_auc < 0.515:
-        status = "SHADOW"
-        reason = f"가드레일 미충족 (OOS AUC={oos_auc:.3f}, Brier={oos_brier:.3f} > {max_brier:.2f}) — SHADOW 방어"
-        # Neutralize probabilities when in SHADOW so unproven ML never degrades execution
-        oos_probs = np.full(n, 0.5, dtype=float)
-    else:
-        status = "ACTIVE"
-        reason = f"Purged Walk-Forward 통과 (OOS AUC={oos_auc:.3f}, Brier={oos_brier:.3f}, N={oos_samples})"
-
-    # Fit final live model on all matured data up to (n - horizon) for feature importances & live drivers
+    report, models = _walk_forward(
+        X, y, _fit_and_predict_ensemble, horizon, embargo, min_train_rows, retrain_step, max_train_window, 120,
+    )
+    gate = report["gate"]
+    reason = (f"최근 재학습 시점 {report['model_status']} "
+              f"(확정 표본 {gate['samples']}건, AUC {gate['auc']:.3f}, Brier {gate['brier']:.3f})")
     importances: List[Dict[str, Any]] = []
     latest_drivers: List[Dict[str, Any]] = []
-    matured_valid = np.isfinite(y)
-    matured_valid[:warmup] = False
-    if int(np.sum(matured_valid)) >= 120 and len(np.unique(y[matured_valid])) >= 2:
-        X_all = X[matured_valid]
-        y_all = y[matured_valid].astype(int)
-        latest_pred, live_models = _fit_and_predict_ensemble(X_all, y_all, X[-1:])
-        m_lr, m_et, _ = live_models
-        if status == "ACTIVE":
-            oos_probs[-1] = float(latest_pred[0])
-
+    if models:
+        m_lr, m_et, _ = models
         # Blended interpretable importance: signed LR coef + ExtraTrees impurity magnitude
         lr_coef = np.asarray(m_lr.named_steps["clf"].coef_[0], dtype=float)
         et_imp = np.asarray(m_et.named_steps["clf"].feature_importances_, dtype=float)
@@ -239,7 +237,7 @@ def run_purged_walk_forward_ml(
         sc_step = m_lr.named_steps["sc"]
         x_last_scaled = sc_step.transform(imp_step.transform(X[-1:]))[0]
 
-        for j, fname in enumerate(feature_names):
+        for j, fname in enumerate(imp_step.get_feature_names_out(feature_names)):
             blended_mag = 0.55 * abs(float(lr_norm[j])) + 0.45 * float(et_norm[j])
             sign = 1.0 if lr_coef[j] >= 0 else -1.0
             signed_w = round(sign * blended_mag, 4)
@@ -267,33 +265,19 @@ def run_purged_walk_forward_ml(
         latest_drivers.sort(key=lambda d: abs(d["contribution"]), reverse=True)
 
     return WalkForwardMLReport(
-        probs=oos_probs,
-        oos_auc=oos_auc,
-        oos_brier=oos_brier,
-        oos_samples=oos_samples,
-        model_status=status,
-        status_reason=reason,
-        latest_prob_pct=float(oos_probs[-1] * 100.0),
-        feature_importances=importances,
-        latest_top_drivers=latest_drivers,
+        **report, status_reason=reason, feature_importances=importances, latest_top_drivers=latest_drivers,
     )
 
 
 @dataclass
-class MetaLabelReport:
-    probs: np.ndarray                 # Strictly OOS Meta-Label bet-sizing probability [0..1]
-    oos_auc: float
-    oos_brier: float
-    oos_samples: int
-    model_status: str                 # "ACTIVE" | "SHADOW"
-    latest_prob_pct: float
-
+class MetaLabelReport(PredictionReport):
     def to_summary_dict(self) -> dict:
         return {
             "meta_oos_auc": round(self.oos_auc, 4),
             "meta_oos_brier": round(self.oos_brier, 4),
             "meta_oos_samples": int(self.oos_samples),
             "meta_status": self.model_status,
+            "meta_activation_gate": self.gate,
             "latest_meta_prob_pct": round(self.latest_prob_pct, 1),
         }
 
@@ -334,58 +318,14 @@ def run_purged_walk_forward_meta_ml(
         fwd_min = (float(np.min(seg[1:])) / u_close[i]) - 1.0
         y[i] = 1.0 if (fwd_min > dd_stop and v10 <= vol_ceil) else 0.0
 
-    oos_probs = np.full(n, 0.5, dtype=float)
-    oos_mask = np.zeros(n, dtype=bool)
-    warmup = min(210, max(60, n // 6))
-    first_pred_start = warmup + min_train_rows + embargo
-
-    def _fit_meta(X_tr: np.ndarray, y_tr: np.ndarray, X_te: np.ndarray) -> np.ndarray:
+    def _fit_meta(X_tr: np.ndarray, y_tr: np.ndarray, X_te: np.ndarray) -> tuple[np.ndarray, tuple]:
         m1 = Pipeline([("imp", SimpleImputer(strategy="median")), ("sc", RobustScaler()), ("clf", _make_logistic(alpha_val=6.0))])
         m2 = Pipeline([("imp", SimpleImputer(strategy="median")), ("clf", ExtraTreesClassifier(n_estimators=60, max_depth=4, min_samples_leaf=14, random_state=42, n_jobs=1))])
         m1.fit(X_tr, y_tr)
         m2.fit(X_tr, y_tr)
-        return np.clip(0.55 * m1.predict_proba(X_te)[:, 1] + 0.45 * m2.predict_proba(X_te)[:, 1], 0.05, 0.95)
+        return np.clip(0.55 * m1.predict_proba(X_te)[:, 1] + 0.45 * m2.predict_proba(X_te)[:, 1], 0.05, 0.95), ()
 
-    if first_pred_start < n:
-        for test_start in range(first_pred_start, n, retrain_step):
-            test_end = min(n, test_start + retrain_step)
-            train_end = test_start - embargo
-            train_start = max(warmup, train_end - max_train_window)
-            X_tr = X[train_start:train_end]
-            y_tr = y[train_start:train_end]
-            valid_tr = np.isfinite(y_tr)
-            X_tr = X_tr[valid_tr]
-            y_tr = y_tr[valid_tr].astype(int)
-            if len(y_tr) < 100 or len(np.unique(y_tr)) < 2:
-                continue
-            oos_probs[test_start:test_end] = _fit_meta(X_tr, y_tr, X[test_start:test_end])
-            oos_mask[test_start:test_end] = True
-
-    eval_mask = oos_mask & np.isfinite(y)
-    oos_samples = int(np.sum(eval_mask))
-    if oos_samples >= 40 and len(np.unique(y[eval_mask])) >= 2:
-        oos_auc = float(roc_auc_score(y[eval_mask].astype(int), oos_probs[eval_mask]))
-        oos_brier = float(brier_score_loss(y[eval_mask].astype(int), oos_probs[eval_mask]))
-    else:
-        oos_auc = 0.50
-        oos_brier = 0.25
-
-    max_brier = float(EVOLUTION_POLICY["ml_max_brier_score"])
-    if oos_samples >= 60 and oos_brier <= max_brier and oos_auc >= 0.515:
-        status = "ACTIVE"
-        matured = np.isfinite(y)
-        matured[:warmup] = False
-        if int(np.sum(matured)) >= 100 and len(np.unique(y[matured])) >= 2:
-            oos_probs[-1] = float(_fit_meta(X[matured], y[matured].astype(int), X[-1:])[0])
-    else:
-        status = "SHADOW"
-        oos_probs = np.full(n, 0.5, dtype=float)
-
-    return MetaLabelReport(
-        probs=oos_probs,
-        oos_auc=oos_auc,
-        oos_brier=oos_brier,
-        oos_samples=oos_samples,
-        model_status=status,
-        latest_prob_pct=float(oos_probs[-1] * 100.0),
+    report, _ = _walk_forward(
+        X, y, _fit_meta, horizon, embargo, min_train_rows, retrain_step, max_train_window, 100,
     )
+    return MetaLabelReport(**report)

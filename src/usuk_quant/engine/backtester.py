@@ -42,11 +42,11 @@ def compute_performance_metrics(
     strat_rets: np.ndarray,
     bh_rets: np.ndarray,
     weights: np.ndarray,
-    cost_rate: float,
+    cost_rate: float | np.ndarray,
     pure_cash_rets: Optional[np.ndarray] = None,
     trades: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
-    """Compute institutional QuantStats metrics comparing Strategy vs Buy & Hold."""
+    """Measure net returns. A trade is an executed change of at least 5 points in one leg."""
     n = len(strat_rets)
     if n < 5:
         return {
@@ -101,10 +101,12 @@ def compute_performance_metrics(
     else:
         p_tot, p_cagr = s_tot, s_cagr
 
-    dw = np.abs(np.diff(weights, prepend=0.0))
-    ann_turnover = float(np.sum(dw) / years)
-    total_cost_pct = float(np.sum(dw) * cost_rate * 100.0)
-    exposure_pct = float(np.mean(weights) * 100.0)
+    # Use the same T+1 holdings and per-leg fees as NAV, including rotations at flat exposure.
+    dw = np.abs(np.diff(weights, axis=0, prepend=0.0))
+    ann_turnover = float(dw.sum() / years)
+    total_cost_pct = float((dw * cost_rate).sum() * 100.0)
+    exposure_pct = float(weights.sum() / n * 100.0)
+    trade_count = int(np.count_nonzero(dw >= 0.05))
 
     # Trade-level win rate & profit factor from closed/completed rounds
     closed = [t for t in (trades or []) if t.get("pnl_pct") is not None]
@@ -136,9 +138,9 @@ def compute_performance_metrics(
         "exposure_pct": round(exposure_pct, 1),
         "annual_turnover": round(ann_turnover, 2),
         "total_cost_drag_pct": round(total_cost_pct, 2),
-        "trade_count": len(trades or []),
+        "trade_count": trade_count,
         "closed_rounds": len(closed),
-        "trades_per_year": round(len(trades or []) / years, 1),
+        "trades_per_year": round(trade_count / years, 1),
         "win_rate_pct": round(win_rate, 1),
         "profit_factor": round(min(pf, 99.0), 2),
         "avg_win_pct": round(float(np.mean(wins)), 2) if wins else 0.0,
@@ -233,7 +235,7 @@ def _extract_trades(
                     "reason": reasons[i],
                 }
             )
-            prev_w = w
+        prev_w = w
     return trades
 
 
@@ -382,7 +384,7 @@ def run_backtest(
     pure_cash_ret[0] = 0.0
 
     trades = (
-        _extract_trades(sub.index, a_close, w, tags, reasons, cost_rate)
+        _extract_trades(sub.index[:-1], a_close, w, tags, reasons, cost_rate)
         if collect_details
         else []
     )

@@ -5,9 +5,10 @@ from __future__ import annotations
 import json
 import math
 import platform
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Tuple
 
 import numpy as np
 import pandas as pd
@@ -15,10 +16,10 @@ import sklearn
 
 from usuk_quant.config import DATA_DIR, EVOLUTION_POLICY, ROOT_DIR, TARGET_ASSETS, AssetSpec
 from usuk_quant.data.fetcher import fetch_all_market_data
-from usuk_quant.data.synthetic import build_all_extended_datasets
+from usuk_quant.data.synthetic import SyntheticCalibration, build_all_extended_datasets
 from usuk_quant.engine.backtester import BacktestResult, compute_trigger_quality_audit, run_backtest
 from usuk_quant.engine.committee import build_committee_brief
-from usuk_quant.engine.genome import StrategyGenome, default_genome_for_leverage
+from usuk_quant.engine.genome import StrategyGenome
 from usuk_quant.engine.inverse_lane import run_separate_inverse_lane
 from usuk_quant.engine.portfolio import build_multi_asset_portfolio
 from usuk_quant.evolution.genetic_evolver import (
@@ -26,19 +27,17 @@ from usuk_quant.evolution.genetic_evolver import (
     EvolutionOutcome,
     evolve_asset_strategy,
     load_champions,
-    update_champion_registry,
+    proposed_champions,
+    save_champions,
 )
 from usuk_quant.evolution.ledger import (
+    atomic_write,
     fingerprint_frame,
     fingerprint_json,
     record_daily_signals,
     record_evolution_run,
     source_revision,
-)
-from usuk_quant.indicators.quant_signals import (
-    build_asset_feature_frame,
-    compute_macro_indicators,
-    compute_underlying_indicators,
+    write_jsonl,
 )
 from usuk_quant.evolution.live_tracker import evaluate_forward_live_track_record
 from usuk_quant.evolution.ml_predictor import (
@@ -48,7 +47,13 @@ from usuk_quant.evolution.ml_predictor import (
     run_purged_walk_forward_ml,
 )
 from usuk_quant.evolution.research_memory import load_research_memory, summarize_research_memory
+from usuk_quant.evolution.uk_ablation import fixed_comparison
 from usuk_quant.indicators.market_pulse import PULSE_LABELS
+from usuk_quant.indicators.quant_signals import (
+    build_asset_feature_frame,
+    compute_macro_indicators,
+    compute_underlying_indicators,
+)
 from usuk_quant.scheduler.market_clock import get_market_clock_status
 
 DASHBOARD_SNAPSHOT_PATH = DATA_DIR / "dashboard_snapshot.json"
@@ -237,6 +242,33 @@ def detect_regime_drift(
     }
 
 
+@dataclass
+class PreparedMarket:
+    raw: dict[str, pd.DataFrame]
+    macro: pd.DataFrame
+    calibration: dict[str, SyntheticCalibration]
+    features: dict[str, pd.DataFrame]
+    primary: dict[str, WalkForwardMLReport]
+    meta: dict[str, MetaLabelReport]
+
+
+def prepare_market(raw: dict[str, pd.DataFrame], assets=TARGET_ASSETS) -> PreparedMarket:
+    """Fit once per asset and data vintage, including off-hours dashboard refreshes."""
+    extended, calibration = build_all_extended_datasets(raw, assets)
+    market = PreparedMarket(raw, compute_macro_indicators(raw), calibration, {}, {}, {})
+    underlying = {t: compute_underlying_indicators(raw[t], prefix="u_")
+                  for t in dict.fromkeys(a.underlying for a in assets)}
+    for asset in assets:
+        feat = build_asset_feature_frame(
+            asset, extended[asset.key], raw, macro_df=market.macro,
+            underlying_indicators=underlying[asset.underlying],
+        )
+        market.features[asset.key] = feat
+        market.primary[asset.key] = run_purged_walk_forward_ml(feat, leverage=asset.leverage)
+        market.meta[asset.key] = run_purged_walk_forward_meta_ml(feat, leverage=asset.leverage)
+    return market
+
+
 def run_full_pipeline(
     evolve: bool = True,
     force_refresh: bool = False,
@@ -245,20 +277,19 @@ def run_full_pipeline(
     output_path: Path = DASHBOARD_SNAPSHOT_PATH,
     champions_path: Path = CHAMPIONS_PATH,
     seed: int = 42,
+    *,
+    cache_only: bool = False,
+    market: PreparedMarket | None = None,
+    staged_registry: dict | None = None,
+    research_rows: list[dict] | None = None,
 ) -> Dict[str, Any]:
     """Execute full US+UK data fetch, feature engineering, Walk-Forward AI, evolution, and snapshot build."""
-    raw_data = fetch_all_market_data(force_refresh=force_refresh)
-    extended_map, calib_map = build_all_extended_datasets(raw_data, TARGET_ASSETS)
-    macro_df = compute_macro_indicators(raw_data)
-    underlying_indicators = {
-        ticker: compute_underlying_indicators(raw_data[ticker], prefix="u_")
-        for ticker in dict.fromkeys(asset.underlying for asset in TARGET_ASSETS)
-    }
-
-    registry = load_champions(champions_path)
-    features_by_key: Dict[str, pd.DataFrame] = {}
-    ml_by_key: Dict[str, WalkForwardMLReport] = {}
-    meta_by_key: Dict[str, MetaLabelReport] = {}
+    if market is None:
+        market = prepare_market(fetch_all_market_data(force_refresh=force_refresh, cache_only=cache_only))
+    raw_data, macro_df, calib_map = market.raw, market.macro, market.calibration
+    features_by_key, ml_by_key, meta_by_key = market.features, market.primary, market.meta
+    initial_registry = load_champions(champions_path)
+    registry = staged_registry if staged_registry is not None else initial_registry
     drift_by_key: Dict[str, Dict[str, Any]] = {}
     outcomes_by_key: Dict[str, EvolutionOutcome] = {}
     extended_results: Dict[str, BacktestResult] = {}
@@ -268,28 +299,13 @@ def run_full_pipeline(
     today_signals: List[Dict[str, Any]] = []
 
     for asset in TARGET_ASSETS:
-        ext_df = extended_map[asset.key]
-        feat = build_asset_feature_frame(
-            asset,
-            ext_df,
-            raw_data,
-            macro_df=macro_df,
-            underlying_indicators=underlying_indicators[asset.underlying],
-        )
-        features_by_key[asset.key] = feat
-
-        # 1. Purged Walk-Forward Calibrated 3-Model ML Ensemble (24 features) + Meta-Labeler
-        ml_report = run_purged_walk_forward_ml(feat, leverage=asset.leverage)
-        ml_by_key[asset.key] = ml_report
-        ml_probs = ml_report.probs if ml_report.model_status == "ACTIVE" else None
-
-        meta_report = run_purged_walk_forward_meta_ml(feat, leverage=asset.leverage)
-        meta_by_key[asset.key] = meta_report
-        meta_probs = meta_report.probs if meta_report.model_status == "ACTIVE" else None
+        feat = features_by_key[asset.key]
+        ml_report, meta_report = ml_by_key[asset.key], meta_by_key[asset.key]
+        ml_probs, meta_probs = ml_report.strategy_probs, meta_report.strategy_probs
 
         drift_info = detect_regime_drift(feat, oos_brier=ml_report.oos_brier, base_generations=generations)
         drift_by_key[asset.key] = drift_info
-        eff_gens = drift_info["adaptive_generations"]
+        # The latest drift alert is diagnostic. Never tune search effort on holdout data.
 
         # 2. Load incumbent Champion genome (if any)
         inc_entry = registry.get(asset.key)
@@ -304,7 +320,7 @@ def run_full_pipeline(
                 meta_probs=meta_probs,
                 incumbent=incumbent,
                 population_size=population_size,
-                generations=eff_gens,
+                generations=generations,
                 seed=seed,
             )
             outcomes_by_key[asset.key] = outcome
@@ -388,9 +404,11 @@ def run_full_pipeline(
         }
 
     # Update persistent Champion registry & audit logs
-    updated_reg = update_champion_registry(outcomes_by_key, path=champions_path)
+    updated_reg = proposed_champions(registry, outcomes_by_key)
     for key in assets_payload:
-        assets_payload[key]["evolution"]["champion_version"] = int((updated_reg.get(key) or {}).get("version", 1))
+        version = updated_reg[key]["version"]
+        assets_payload[key]["evolution"]["champion_version"] = version
+        assets_payload[key]["live_signal"]["champion_version"] = version
 
     # Build Cross-Market Multi-Asset Portfolios
     us_assets = [a for a in TARGET_ASSETS if a.market == "US"]
@@ -475,7 +493,9 @@ def run_full_pipeline(
         },
     }
 
-    ledger_rows = record_daily_signals(today_signals)
+    ledger_path = output_path.with_name("signal_ledger.jsonl")
+    history_path = output_path.with_name("evolution_history.jsonl")
+    ledger_rows = record_daily_signals(today_signals, path=ledger_path, persist=False)
     asset_audit: Dict[str, Dict[str, Any]] = {}
     for asset in TARGET_ASSETS:
         feat = features_by_key[asset.key]
@@ -503,6 +523,10 @@ def run_full_pipeline(
                 "promotion_verdict": outcome.promotion_verdict,
                 "promotion_reason": outcome.promotion_reason,
                 "generation_count": outcome.generation_count,
+                "champion_version": updated_reg[asset.key]["version"],
+                "one_way_cost_bps": asset.one_way_cost_bps,
+                "incumbent_genome": (outcome.incumbent_genome or outcome.champion_genome).to_dict(),
+                "incumbent_metrics": outcome.incumbent_oos_metrics or outcome.champion_oos_metrics,
                 "champion_genome_sha256": fingerprint_json(champion_genome),
                 "challenger_genome_sha256": fingerprint_json(challenger_genome),
                 "champion_genome": champion_genome,
@@ -515,6 +539,7 @@ def run_full_pipeline(
     run_config = {
         "mode": "EVOLVE" if evolve else "DAILY_SIGNAL",
         "force_refresh": bool(force_refresh),
+        "cache_only": bool(cache_only),
         "generations": int(generations),
         "population_size": int(population_size),
         "seed": int(seed),
@@ -528,7 +553,7 @@ def run_full_pipeline(
             "scikit_learn": sklearn.__version__,
         },
     }
-    forward_live = evaluate_forward_live_track_record(raw_data)
+    forward_live = evaluate_forward_live_track_record(raw_data, rows=ledger_rows, stance_ledger_path=output_path.with_name("stance_ledger.json"))
     evo_summary = {
         "market_date": market_date,
         "mode": "EVOLVE" if evolve else "DAILY_SIGNAL",
@@ -546,13 +571,17 @@ def run_full_pipeline(
         "source_revision": source_revision(ROOT_DIR),
         "assets": asset_audit,
     }
-    evo_summary["experiment_fingerprint"] = fingerprint_json(evo_summary)
-    evo_history = record_evolution_run(evo_summary)
+    evo_summary["experiment_fingerprint"] = fingerprint_json({
+        "run_config": run_config, "assets": asset_audit,
+    })
+    evo_history = record_evolution_run(evo_summary, path=history_path, persist=False)
 
     # MarketClock Mutex & 24/7 Off-Hours UCB1 Research Lab telemetry
     clock_status = get_market_clock_status()
-    research_rows = load_research_memory()
+    if research_rows is None:
+        research_rows = load_research_memory()
     research_lab = {
+        "soxl_followup": fixed_comparison(market),
         "market_clock": clock_status.to_dict(),
         "schedule": {
             "weekday_offhours_utc": "00:30, 04:30 UTC (평일 장외 · 09:30, 13:30 KST)",
@@ -608,16 +637,18 @@ def run_full_pipeline(
         "signal_ledger_tail": ledger_rows[-50:][::-1],
     }
 
-    validate_snapshot_invariants(snapshot)
-
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    with open(output_path, "w", encoding="utf-8") as f:
-        json.dump(snapshot, f, ensure_ascii=False, indent=2)
+    validate_snapshot_invariants(snapshot, updated_reg)
+    payload = json.dumps(snapshot, ensure_ascii=False, indent=2, allow_nan=False)
+    if updated_reg != initial_registry:
+        save_champions(updated_reg, champions_path)
+    write_jsonl(ledger_path, ledger_rows)
+    write_jsonl(history_path, evo_history)
+    atomic_write(output_path, payload)
 
     return snapshot
 
 
-def validate_snapshot_invariants(snapshot: Dict[str, Any]) -> None:
+def validate_snapshot_invariants(snapshot: Dict[str, Any], registry: dict | None = None) -> None:
     """DeepSeek-Harness-style runtime boundary check before publishing dashboard_snapshot.json."""
     violations: List[str] = []
     if snapshot.get("schema_version") != "1.0.0":
@@ -631,6 +662,18 @@ def validate_snapshot_invariants(snapshot: Dict[str, Any]) -> None:
             continue
         a = assets[key]
         sig = a.get("live_signal") or {}
+        if registry is not None:
+            record = registry.get(key) or {}
+            evolution = a.get("evolution") or {}
+            genome = record.get("genome") or {}
+            version = record.get("version")
+            if (not version or evolution.get("champion_version") != version
+                    or sig.get("champion_version") != version or evolution.get("champion_genome") != genome):
+                violations.append(f"{key}: champion registry mismatch")
+            core = sig.get("tradingview_core") or {}
+            fields = ("sma_anchor", "trend_entry_buf_pct", "trend_exit_buf_pct", "vol_target_ann", "vol_scale_power")
+            if any(core.get(field) != genome.get(field) for field in fields):
+                violations.append(f"{key}: tradingview_core mismatch")
         w = sig.get("target_weight_pct")
         prob = sig.get("ai_win_prob_pct")
         if not isinstance(w, (int, float)) or not math.isfinite(w) or not (0.0 <= w <= 100.0):

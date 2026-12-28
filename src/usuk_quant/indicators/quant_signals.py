@@ -68,7 +68,7 @@ def _adaptive_kalman_series(close: np.ndarray, q: float = 0.0005, r_mult: float 
 
     # Causal rolling variance of price diffs (20-bar window) for measurement noise R
     diffs = np.diff(close, prepend=close[0])
-    roll_var = pd.Series(diffs).rolling(20, min_periods=5).var().bfill().to_numpy(dtype=float)
+    roll_var = pd.Series(diffs).rolling(20, min_periods=2).var().fillna(0.0).to_numpy(dtype=float)
     r_series = np.maximum(1e-6, roll_var * r_mult)
 
     x_est = float(close[0])
@@ -120,7 +120,7 @@ def _squeeze_momentum_series(
     s_close = pd.Series(close)
     s_high = pd.Series(high)
     s_low = pd.Series(low)
-    prev_c = s_close.shift(1).bfill()
+    prev_c = s_close.shift(1, fill_value=s_close.iloc[0])
     tr = np.maximum(s_high - s_low, np.maximum((s_high - prev_c).abs(), (s_low - prev_c).abs()))
     atr = tr.rolling(period, min_periods=5).mean().to_numpy(dtype=float)
     sd = s_close.rolling(period, min_periods=5).std(ddof=0).fillna(0.0).to_numpy(dtype=float)
@@ -183,7 +183,7 @@ def _align_us_series_to_asset(
 
     if us_signal_lag_days <= 0:
         merged = pd.merge_asof(asset_dates[["date"]], us_reset, on="date", direction="backward", allow_exact_matches=True)
-        return merged.set_index("date").bfill()
+        return merged.set_index("date")
 
     # Split synthetic (US calendar) vs live (LSE calendar) to apply exact timezone causality
     syn_mask = asset_dates["is_synthetic"].to_numpy(dtype=bool)
@@ -208,7 +208,7 @@ def _align_us_series_to_asset(
         parts.append(m_live)
 
     combined = pd.concat(parts, axis=0).sort_values("date").set_index("date")
-    combined = combined.reindex(asset_df.index).ffill().bfill()
+    combined = combined.reindex(asset_df.index).ffill()
     return combined
 
 
@@ -258,7 +258,7 @@ def compute_underlying_indicators(u_df: pd.DataFrame, prefix: str = "u_") -> pd.
     # Causal TradingView Choppiness Index (14D) & Wilder ADX/DI+/DI- (14D)
     sh = pd.Series(h, index=df.index)
     sl = pd.Series(l, index=df.index)
-    prev_c = sc.shift(1).bfill()
+    prev_c = sc.shift(1, fill_value=sc.iloc[0])
     tr = np.maximum(sh - sl, np.maximum((sh - prev_c).abs(), (sl - prev_c).abs()))
     tr_sum14 = tr.rolling(14, min_periods=5).sum()
     hl_rng14 = (sh.rolling(14, min_periods=5).max() - sl.rolling(14, min_periods=5).min()).clip(lower=1e-9)
@@ -324,9 +324,9 @@ def compute_macro_indicators(raw_data: Dict[str, pd.DataFrame]) -> pd.DataFrame:
     spy = raw_data["SPY"].sort_index()
     idx = spy.index
 
-    vix = raw_data["^VIX"]["close"].reindex(idx).ffill().bfill()
-    vix3m = raw_data["^VIX3M"]["close"].reindex(idx).ffill().bfill()
-    tnx = raw_data["^TNX"]["close"].reindex(idx).ffill().bfill()
+    vix = raw_data["^VIX"]["close"].reindex(idx).ffill()
+    vix3m = raw_data["^VIX3M"]["close"].reindex(idx).ffill()
+    tnx = raw_data["^TNX"]["close"].reindex(idx).ffill()
     spy_c = spy["close"]
 
     vix_term = (vix / vix3m.clip(lower=8.0)).clip(0.55, 1.80)
@@ -355,9 +355,9 @@ def compute_macro_indicators(raw_data: Dict[str, pd.DataFrame]) -> pd.DataFrame:
     fg_mom = _pct_rank_252(spy_c / spy_c.rolling(125, min_periods=30).mean().clip(lower=1e-9) - 1.0)
     fg_vix = _pct_rank_252(vix / vix.rolling(50, min_periods=20).mean().clip(lower=1.0) - 1.0, invert=True)
     if all(sym in raw_data for sym in ("HYG", "IEF", "TLT")):
-        hyg_c = raw_data["HYG"]["close"].reindex(idx).ffill().bfill()
-        ief_c = raw_data["IEF"]["close"].reindex(idx).ffill().bfill()
-        tlt_c = raw_data["TLT"]["close"].reindex(idx).ffill().bfill()
+        hyg_c = raw_data["HYG"]["close"].reindex(idx).ffill()
+        ief_c = raw_data["IEF"]["close"].reindex(idx).ffill()
+        tlt_c = raw_data["TLT"]["close"].reindex(idx).ffill()
         fg_credit = _pct_rank_252((hyg_c / ief_c.clip(lower=1e-9)).pct_change(20).fillna(0.0))
         fg_safe = _pct_rank_252((spy_c / tlt_c.clip(lower=1e-9)).pct_change(20).fillna(0.0))
         fear_greed_score = (fg_mom + fg_vix + fg_credit + fg_safe) / 4.0
@@ -433,7 +433,7 @@ def build_asset_feature_frame(
     a_ret1 = sac.pct_change().fillna(0.0)
 
     # Cash benchmark (BIL) daily return aligned to asset dates
-    bil_c = raw_data["BIL"]["close"].reindex(df.index, method="ffill").bfill()
+    bil_c = raw_data["BIL"]["close"].reindex(df.index, method="ffill")
     cash_ret1 = bil_c.pct_change().fillna(0.0).clip(-0.01, 0.01)
 
     feat = pd.concat([u_aligned, m_aligned], axis=1)

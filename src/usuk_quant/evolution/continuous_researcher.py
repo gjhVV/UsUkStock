@@ -18,26 +18,23 @@ from typing import Any, Dict, List, Optional
 
 from usuk_quant.config import EVOLUTION_POLICY, TARGET_ASSETS
 from usuk_quant.data.fetcher import fetch_all_market_data
-from usuk_quant.data.synthetic import build_all_extended_datasets
 from usuk_quant.engine.genome import StrategyGenome
 from usuk_quant.evolution.genetic_evolver import (
     CHAMPIONS_PATH,
     evolve_asset_strategy,
     load_champions,
-    update_champion_registry,
+    proposed_champions,
 )
-from usuk_quant.evolution.ml_predictor import run_purged_walk_forward_meta_ml, run_purged_walk_forward_ml
+from usuk_quant.evolution.ledger import fingerprint_frame, fingerprint_json, write_jsonl
 from usuk_quant.evolution.research_memory import (
     RESEARCH_ARMS,
     RESEARCH_MEMORY_PATH,
-    append_research_record,
     compute_deflated_calmar_hurdle,
     compute_genome_hash,
     load_research_memory,
     select_research_arm,
 )
-from usuk_quant.indicators.quant_signals import build_asset_feature_frame, compute_macro_indicators
-from usuk_quant.pipeline import DASHBOARD_SNAPSHOT_PATH, run_full_pipeline
+from usuk_quant.pipeline import DASHBOARD_SNAPSHOT_PATH, prepare_market, run_full_pipeline
 from usuk_quant.scheduler.market_clock import get_market_clock_status
 
 
@@ -53,7 +50,7 @@ def run_offhours_research_session(
     snapshot_path: Path = DASHBOARD_SNAPSHOT_PATH,
     refresh_snapshot: bool = True,
 ) -> Dict[str, Any]:
-    """Run autonomous off-hours research rounds guarded by MarketClock & Deflated OOS Hurdle."""
+    """Run off-hours research. With refresh_snapshot=False, keep promotions experimental."""
     clock = get_market_clock_status(now_utc=now_utc)
     if not clock.research_allowed and not force_research:
         return {
@@ -65,24 +62,19 @@ def run_offhours_research_session(
         }
 
     t0 = time.monotonic()
-    raw_data = fetch_all_market_data(force_refresh=force_refresh)
-    extended_map, _ = build_all_extended_datasets(raw_data, TARGET_ASSETS)
-    macro_df = compute_macro_indicators(raw_data)
-
-    # Pre-build features and Walk-Forward ML once per session (reused across all research rounds)
-    feat_map = {}
-    ml_probs_map = {}
-    meta_probs_map = {}
-    for asset in TARGET_ASSETS:
-        feat = build_asset_feature_frame(asset, extended_map[asset.key], raw_data, macro_df=macro_df)
-        feat_map[asset.key] = feat
-        ml_r = run_purged_walk_forward_ml(feat, leverage=asset.leverage)
-        meta_r = run_purged_walk_forward_meta_ml(feat, leverage=asset.leverage)
-        ml_probs_map[asset.key] = ml_r.probs if ml_r.model_status == "ACTIVE" else None
-        meta_probs_map[asset.key] = meta_r.probs if meta_r.model_status == "ACTIVE" else None
+    market = prepare_market(fetch_all_market_data(force_refresh=force_refresh))
+    feat_map = market.features
+    ml_probs_map = {k: v.strategy_probs for k, v in market.primary.items()}
+    meta_probs_map = {k: v.strategy_probs for k, v in market.meta.items()}
+    inputs = {
+        k: fingerprint_frame(frame.assign(primary=ml_probs_map[k], meta=meta_probs_map[k]))
+        for k, frame in feat_map.items()
+    }
 
     memory_rows = load_research_memory(memory_path)
+    seen = {r["experiment_id"] for r in memory_rows if "experiment_id" in r and r["verdict"] != "PROPOSED"}
     registry = load_champions(champions_path)
+    completed = 0
     round_logs: List[Dict[str, Any]] = []
     promotions: List[Dict[str, Any]] = []
 
@@ -116,34 +108,57 @@ def run_offhours_research_session(
                 min_calmar_delta_override=deflated_hurdle,
             )
 
-            champ_calmar = float(outcome.champion_oos_metrics.get("calmar", 0.0))
-            chall_calmar = float(outcome.challenger_oos_metrics.get("calmar", 0.0))
-            # If promoted, champion_oos_metrics == challenger_oos_metrics; recover prior calmar from registry if available
-            prev_calmar = float((inc_entry or {}).get("oos_metrics", {}).get("calmar", champ_calmar))
-            calmar_delta = round(chall_calmar - prev_calmar, 4)
-
-            rec = append_research_record(
-                {
-                    "round_index": r_idx + 1,
-                    "asset_key": asset.key,
-                    "arm": arm_name,
-                    "arm_label": RESEARCH_ARMS[arm_name]["label"],
-                    "arm_ucb_prior": arm_ucb,
-                    "seed": run_seed,
-                    "deflated_hurdle": deflated_hurdle,
-                    "oos_cagr_pct": round(float(outcome.challenger_oos_metrics.get("cagr_pct", 0.0)), 2),
-                    "oos_mdd_pct": round(float(outcome.challenger_oos_metrics.get("mdd_pct", 0.0)), 2),
-                    "oos_calmar": round(chall_calmar, 3),
-                    "oos_calmar_delta": calmar_delta,
-                    "verdict": outcome.promotion_verdict,
-                    "genome_hash": compute_genome_hash(outcome.challenger_genome.to_dict()),
-                },
-                path=memory_path,
-            )
+            prior = outcome.incumbent_oos_metrics
+            candidate = outcome.challenger_oos_metrics
+            chall_calmar = candidate["calmar"]
+            calmar_delta = round(chall_calmar - prior["calmar"], 4)
+            baseline = outcome.incumbent_genome.to_dict()
+            challenger = outcome.challenger_genome.to_dict()
+            evidence = {
+                "asset_key": asset.key,
+                "arm": arm_name,
+                "input_sha256": inputs[asset.key],
+                "oos_start": outcome.oos_split_date,
+                "oos_end": feat_map[asset.key].index[-1].date().isoformat(),
+                "one_way_cost_bps": asset.one_way_cost_bps,
+                "incumbent_sha256": fingerprint_json(baseline),
+                "challenger_sha256": fingerprint_json(challenger),
+                "incumbent_metrics": prior,
+                "challenger_metrics": candidate,
+            }
+            experiment_id = fingerprint_json(evidence)
+            if experiment_id in seen:
+                continue
+            seen.add(experiment_id)
+            verdict = outcome.promotion_verdict
+            if not refresh_snapshot and verdict == "PROMOTED":
+                verdict = "PROPOSED"
+            rec = {
+                **evidence,
+                "experiment_id": experiment_id,
+                "timestamp_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "round_index": r_idx + 1,
+                "arm_label": RESEARCH_ARMS[arm_name]["label"],
+                "arm_ucb_prior": arm_ucb,
+                "seed": run_seed,
+                "generations": generations,
+                "population_size": population_size,
+                "deflated_hurdle": deflated_hurdle,
+                "oos_cagr_pct": candidate["cagr_pct"],
+                "oos_mdd_pct": candidate["mdd_pct"],
+                "oos_calmar": chall_calmar,
+                "oos_calmar_delta": calmar_delta,
+                "verdict": verdict,
+                "reason": outcome.promotion_reason,
+                "genome_hash": compute_genome_hash(challenger),
+                "incumbent_genome": baseline,
+                "changed_genes": {k: v for k, v in challenger.items() if v != baseline[k]},
+            }
             memory_rows.append(rec)
+            rec["next_arm"] = select_research_arm(asset.key, memory_rows)[0]
             round_logs.append(rec)
 
-            if outcome.promotion_verdict == "PROMOTED":
+            if verdict == "PROMOTED":
                 outcomes_this_round[asset.key] = outcome
                 promotions.append(
                     {
@@ -155,22 +170,28 @@ def run_offhours_research_session(
                     }
                 )
 
+        completed += 1
         if outcomes_this_round:
-            registry = update_champion_registry(outcomes_this_round, path=champions_path)
+            registry = proposed_champions(registry, outcomes_this_round)
 
     # Refresh dashboard snapshot (daily mode reuses updated Champions cleanly and updates research_lab summary)
-    if refresh_snapshot:
+    if refresh_snapshot and completed:
         run_full_pipeline(
             evolve=False,
-            force_refresh=False,
+            force_refresh=force_refresh,
+            market=market,
+            staged_registry=registry,
+            research_rows=memory_rows,
             output_path=snapshot_path,
             champions_path=champions_path,
         )
+    if round_logs:
+        write_jsonl(memory_path, memory_rows)
 
     return {
         "status": "COMPLETED",
         "market_clock": clock.to_dict(),
-        "rounds_completed": rounds,
+        "rounds_completed": completed,
         "experiments_logged": len(round_logs),
         "promotions": promotions,
         "elapsed_sec": round(time.monotonic() - t0, 1),

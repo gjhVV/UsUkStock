@@ -146,3 +146,5 @@ def test_all_weather_gold_diversifier_allocates_gld_in_uptrend_and_respects_cap(
     assert alloc["TQQQ"] == 75.0
     assert alloc["GLD_GOLD"] == 25.0
     assert alloc["CASH_BIL"] == 0.0
+    assert port["metrics"]["total_cost_drag_pct"] == 0.10
+    assert port["metrics"]["trade_count"] == 2

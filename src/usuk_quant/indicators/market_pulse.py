@@ -177,7 +177,7 @@ def compute_dual_index_market_pulse(
     """Compute Dual-Index (SPY + QQQ) causal Market Pulse aligned to SPY's index."""
     spy = spy_df.sort_index()
     idx = spy.index
-    qqq_c = qqq_df.sort_index()["close"].reindex(idx).ffill().bfill()
+    qqq_c = qqq_df.sort_index()["close"].reindex(idx).ffill()
     qqq_v = (
         qqq_df.sort_index()["volume"].reindex(idx).ffill().fillna(0.0)
         if "volume" in qqq_df.columns

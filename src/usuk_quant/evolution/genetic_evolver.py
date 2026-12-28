@@ -31,6 +31,7 @@ import pandas as pd
 from usuk_quant.config import DATA_DIR, EVOLUTION_POLICY, AssetSpec
 from usuk_quant.engine.backtester import fast_eval_score, run_backtest
 from usuk_quant.engine.genome import StrategyGenome, default_genome_for_leverage
+from usuk_quant.evolution.ledger import atomic_write
 
 CHAMPIONS_PATH = DATA_DIR / "champions.json"
 
@@ -48,6 +49,8 @@ class EvolutionOutcome:
     champion_oos_metrics: Dict[str, Any]
     challenger_oos_metrics: Dict[str, Any]
     bh_oos_metrics: Dict[str, Any]
+    incumbent_genome: Optional[StrategyGenome] = None
+    incumbent_oos_metrics: Optional[Dict[str, Any]] = None
 
     def to_dict(self) -> dict:
         return {
@@ -68,18 +71,15 @@ class EvolutionOutcome:
 def load_champions(path: Path = CHAMPIONS_PATH) -> Dict[str, Dict[str, Any]]:
     if not path.exists():
         return {}
-    try:
-        with open(path, "r", encoding="utf-8") as f:
-            data = json.load(f)
-        return data if isinstance(data, dict) else {}
-    except Exception:
-        return {}
+    with open(path, encoding="utf-8") as f:
+        data = json.load(f)
+    if not isinstance(data, dict):
+        raise ValueError(f"Invalid champion registry {path}")
+    return data
 
 
 def save_champions(champions: Dict[str, Dict[str, Any]], path: Path = CHAMPIONS_PATH) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(champions, f, ensure_ascii=False, indent=2)
+    atomic_write(path, json.dumps(champions, ensure_ascii=False, indent=2, allow_nan=False) + "\n")
 
 
 def _archetype_seeds(leverage: float) -> List[StrategyGenome]:
@@ -477,6 +477,53 @@ def _oos_composite_score(metrics: Dict[str, Any]) -> float:
     return float(1.4 * min(calmar, 4.0) + 0.9 * min(sharpe, 3.0) + 0.025 * cagr + 0.020 * alpha - mdd_pen)
 
 
+def evaluate_promotion(
+    incumbent: dict, candidate: dict, min_calmar_delta: Optional[float] = None,
+    *, portfolios: Optional[tuple[dict, dict]] = None,
+) -> tuple[str, str]:
+    """Compare net returns on one evaluation window. Missing evidence never passes."""
+    hurdle = float(EVOLUTION_POLICY["promotion_min_calmar_delta"])
+    if min_calmar_delta is not None:
+        if not math.isfinite(min_calmar_delta):
+            return "REJECTED_GUARDRAIL", "Calmar 기준 오류"
+        hurdle = max(hurdle, min_calmar_delta)
+
+    def valid(metrics, keys):
+        return all(type(metrics.get(k)) in (float, int) and math.isfinite(metrics[k]) for k in keys)
+
+    score_fields = ("calmar", "sharpe", "alpha_cagr_pct", "cagr_pct", "mdd_pct")
+    if (not valid(incumbent, score_fields)
+            or not valid(candidate, (*score_fields, "trade_count", "exposure_pct", "bh_cagr_pct"))
+            or (portfolios is not None and not all(valid(m, ("calmar", "cagr_pct")) for m in portfolios))):
+        return "REJECTED_GUARDRAIL", "필수 평가 지표 누락 또는 비정상 값"
+    failures = []
+    if candidate["trade_count"] < EVOLUTION_POLICY["wf_min_oos_trades"]:
+        failures.append("거래 표본 부족")
+    if not 15.0 <= candidate["exposure_pct"] <= 100.0:
+        failures.append("투자 비중 기준 미달")
+    if candidate["alpha_cagr_pct"] <= 0 or candidate["cagr_pct"] <= candidate["bh_cagr_pct"]:
+        failures.append("단순 보유 초과수익 미달")
+    if failures:
+        return "REJECTED_GUARDRAIL", ", ".join(failures)
+
+    delta = round(candidate["calmar"] - incumbent["calmar"], 6)
+    score_delta = _oos_composite_score(candidate) - _oos_composite_score(incumbent)
+    if delta < hurdle:
+        failures.append(f"Calmar 개선폭 {delta:+.3f} < {hurdle:.4f}")
+    if score_delta < hurdle:
+        failures.append(f"종합점수 개선폭 {score_delta:+.4f} < {hurdle:.4f}")
+    if candidate["cagr_pct"] <= incumbent["cagr_pct"]:
+        failures.append("연복리수익률 개선 없음")
+    if portfolios is not None:
+        previous, current = portfolios
+        if any(current[k] <= previous[k] for k in ("calmar", "cagr_pct")):
+            failures.append("영국 포트폴리오 Calmar 또는 연복리수익률 개선 없음")
+    if failures:
+        return "KEPT_CHAMPION", ", ".join(failures)
+    return "PROMOTED", (f"OOS Calmar {delta:+.3f} (기준 {hurdle:.4f}), 종합점수 {score_delta:+.3f}, "
+                        f"CAGR {incumbent['cagr_pct']:.2f}% → {candidate['cagr_pct']:.2f}%")
+
+
 def _stable_asset_seed(seed: int, asset_key: str) -> int:
     """Derive a repeatable per-asset seed independent of Python hash randomization."""
     return int(seed) + zlib.crc32(asset_key.encode("utf-8"))
@@ -560,11 +607,17 @@ def evolve_asset_strategy(
     ml_probs_is = ml_probs[:is_end] if (ml_probs is not None and len(ml_probs) >= is_end) else None
     meta_probs_is = meta_probs[:is_end] if (meta_probs is not None and len(meta_probs) >= is_end) else None
 
+    # Elite genomes recur across generations. Cache only within this immutable training slice.
+    fitness_cache = {}
     for gen in range(generations):
-        evals = [
-            (*_multi_fold_is_fitness(feat_is, a_ret_is, c_ret_is, asset, g, ml_probs_is, meta_probs_is, folds), g)
-            for g in pop
-        ]
+        evals = []
+        for g in pop:
+            key = tuple(vars(g).values())
+            if key not in fitness_cache:
+                fitness_cache[key] = _multi_fold_is_fitness(
+                    feat_is, a_ret_is, c_ret_is, asset, g, ml_probs_is, meta_probs_is, folds,
+                )
+            evals.append((*fitness_cache[key], g))
         evals.sort(key=lambda x: x[0], reverse=True)
         fits = [e[0] for e in evals]
         if evals[0][0] > best_overall_fit:
@@ -627,60 +680,8 @@ def evolve_asset_strategy(
         "calmar": champ_m["bh_calmar"],
     }
 
-    champ_score = _oos_composite_score(champ_m)
-    chall_score = _oos_composite_score(chall_m)
-    min_delta = (
-        float(min_calmar_delta_override)
-        if min_calmar_delta_override is not None
-        else float(EVOLUTION_POLICY["promotion_min_calmar_delta"])
-    )
-    min_trades = int(EVOLUTION_POLICY["wf_min_oos_trades"])
-
-    # Guardrail decision
-    beats_bh = (
-        chall_m["calmar"] >= chall_m["bh_calmar"]
-        or chall_m["cagr_pct"] > chall_m["bh_cagr_pct"]
-    )
-    enough_trades = chall_m["trade_count"] >= min_trades and chall_m["exposure_pct"] >= 15.0
-    beats_deflated_hurdle = (
-        (chall_score >= champ_score + min_delta and chall_m["calmar"] >= champ_m["calmar"] + (min_delta * 0.5))
-        if min_calmar_delta_override is not None and incumbent is not None
-        else (chall_score >= champ_score + min_delta)
-    )
-
-    if not enough_trades:
-        verdict = "REJECTED_GUARDRAIL"
-        reason = (
-            f"OOS 거래 표본/노출 부족(거래 {chall_m['trade_count']}건, 노출 {chall_m['exposure_pct']}%)으로 "
-            f"과적합 방지 가드레일 발동 → 기존 Champion 유지"
-        )
-        final_champ = baseline_champ
-        final_champ_m = champ_m
-    elif not beats_bh:
-        verdict = "REJECTED_GUARDRAIL"
-        reason = (
-            f"Challenger OOS 성과(CAGR {chall_m['cagr_pct']:+.1f}%, Calmar {chall_m['calmar']:.2f})가 "
-            f"단순 보유(CAGR {chall_m['bh_cagr_pct']:+.1f}%, Calmar {chall_m['bh_calmar']:.2f})를 상회하지 못해 승격 보류"
-        )
-        final_champ = baseline_champ
-        final_champ_m = champ_m
-    elif beats_deflated_hurdle or (incumbent is None and chall_score >= champ_score):
-        verdict = "PROMOTED"
-        reason = (
-            f"OOS 검증 통과 및 승격(허들 +{min_delta:.3f})! Challenger(CAGR {chall_m['cagr_pct']:+.1f}%, MDD {chall_m['mdd_pct']:.1f}%, "
-            f"Calmar {chall_m['calmar']:.2f}) > 기존 Champion(CAGR {champ_m['cagr_pct']:+.1f}%, Calmar {champ_m['calmar']:.2f}) "
-            f"& B&H(CAGR {chall_m['bh_cagr_pct']:+.1f}%, MDD {chall_m['bh_mdd_pct']:.1f}%)"
-        )
-        final_champ = challenger
-        final_champ_m = chall_m
-    else:
-        verdict = "KEPT_CHAMPION"
-        reason = (
-            f"기존 Champion OOS 우세 유지(Champion 점수 {champ_score:.2f} vs Challenger {chall_score:.2f}, 허들 +{min_delta:.3f}) — "
-            f"Champion CAGR {champ_m['cagr_pct']:+.1f}% vs B&H {champ_m['bh_cagr_pct']:+.1f}%"
-        )
-        final_champ = baseline_champ
-        final_champ_m = champ_m
+    verdict, reason = evaluate_promotion(champ_m, chall_m, min_calmar_delta_override)
+    final_champ, final_champ_m = (challenger, chall_m) if verdict == "PROMOTED" else (baseline_champ, champ_m)
 
     return EvolutionOutcome(
         asset_key=asset.key,
@@ -694,19 +695,22 @@ def evolve_asset_strategy(
         champion_oos_metrics=final_champ_m,
         challenger_oos_metrics=chall_m,
         bh_oos_metrics=bh_m,
+        incumbent_genome=baseline_champ,
+        incumbent_oos_metrics=champ_m,
     )
 
 
-def update_champion_registry(
-    outcomes: Dict[str, EvolutionOutcome],
-    path: Path = CHAMPIONS_PATH,
+def proposed_champions(
+    registry: dict, outcomes: Dict[str, EvolutionOutcome],
 ) -> Dict[str, Dict[str, Any]]:
-    """Persist active Champion genomes & metadata to `data/champions.json`."""
-    reg = load_champions(path)
+    """Stage only new or promoted genomes. A daily refresh cannot erase promotion evidence."""
+    reg = registry.copy()
     now_iso = datetime.now(timezone.utc).isoformat()
     for key, out in outcomes.items():
         prev_ver = int((reg.get(key) or {}).get("version", 0))
-        new_ver = prev_ver + 1 if out.promotion_verdict == "PROMOTED" or prev_ver == 0 else prev_ver
+        if prev_ver and (out.promotion_verdict != "PROMOTED" or reg[key]["genome"] == out.champion_genome.to_dict()):
+            continue
+        new_ver = prev_ver + 1
         prev_curve = (reg.get(key) or {}).get("generation_curve") or []
         reg[key] = {
             "version": new_ver,
@@ -718,5 +722,4 @@ def update_champion_registry(
             "generation_curve": out.generation_curve if out.generation_curve else prev_curve,
             "genome": out.champion_genome.to_dict(),
         }
-    save_champions(reg, path)
     return reg

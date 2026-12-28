@@ -46,9 +46,11 @@ def evaluate_forward_live_track_record(
     raw_data: Dict[str, pd.DataFrame],
     ledger_path: Path = SIGNAL_LEDGER_PATH,
     stance_ledger_path: Path = STANCE_LEDGER_PATH,
+    *, rows: list[dict] | None = None,
 ) -> Dict[str, Any]:
     """Grade recorded live signals strictly forward (T -> T+1) with zero backfill."""
-    rows = load_signal_ledger_rows(ledger_path)
+    if rows is None:
+        rows = load_signal_ledger_rows(ledger_path)
 
     # Deduplicate by (asset_key, date), keeping the earliest recorded declaration for zero-backfill integrity
     by_asset: Dict[str, Dict[str, Dict[str, Any]]] = {}

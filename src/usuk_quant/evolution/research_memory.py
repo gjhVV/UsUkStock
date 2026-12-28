@@ -112,6 +112,8 @@ def _arm_reward(row: Dict[str, Any]) -> float:
     """Bounded continuous reward [0.0..1.5] rewarding genuine OOS Calmar gains & promotions."""
     delta = float(row.get("oos_calmar_delta", 0.0))
     verdict = str(row.get("verdict", ""))
+    if verdict == "REJECTED_GUARDRAIL":
+        return 0.0
     base = max(0.0, min(1.0, delta * 8.0))
     bonus = 0.50 if verdict == "PROMOTED" else (0.12 if delta > 0.0 else 0.0)
     return base + bonus

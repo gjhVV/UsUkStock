@@ -154,33 +154,32 @@ def parse_yahoo_chart_payload(payload: dict, ticker: str = "") -> pd.DataFrame:
     df["date"] = pd.to_datetime(df["date"])
     df = df.set_index("date").sort_index()
 
-    # Guard against single-tick corrupted quotes (e.g. >300% spike that reverts next day)
+    # Only use evidence available at the current close for unit errors.
     df = _clean_extreme_bad_ticks(df, ticker=ticker)
     return df
 
 
 def _clean_extreme_bad_ticks(df: pd.DataFrame, ticker: str = "") -> pd.DataFrame:
-    """Repair isolated single-bar Yahoo bad ticks (e.g. 10x price typo that immediately reverts)."""
-    if len(df) < 5:
-        return df
+    """Correct obvious decimal-unit errors without inspecting the next close."""
     out = df.copy()
-    closes = out["close"].to_numpy(dtype=float, copy=True)
-    for i in range(1, len(closes) - 1):
-        prev_c, cur_c, next_c = closes[i - 1], closes[i], closes[i + 1]
-        if prev_c <= 0 or next_c <= 0:
-            continue
-        r1 = abs(cur_c / prev_c - 1.0)
-        r2 = abs(next_c / cur_c - 1.0)
-        r_skip = abs(next_c / prev_c - 1.0)
-        # Isolated >85% jump that immediately snaps back near prev_c
-        if r1 > 0.85 and r2 > 0.45 and r_skip < 0.35:
-            interp = 0.5 * (prev_c + next_c)
-            scale = interp / cur_c
-            out.iloc[i, out.columns.get_loc("open")] *= scale
-            out.iloc[i, out.columns.get_loc("high")] *= scale
-            out.iloc[i, out.columns.get_loc("low")] *= scale
-            out.iloc[i, out.columns.get_loc("close")] = interp
-            closes[i] = interp
+    if out.empty:
+        return out
+    prev = float(out["close"].iloc[0])
+    for i, close in enumerate(out["close"].to_numpy(dtype=float)):
+        ratio = close / prev if prev > 0 else 1.0
+        if ratio >= 8.0 or 0 < ratio <= 0.125:
+            factor = 10.0 ** round(math.log10(ratio))
+            if abs(ratio / factor - 1.0) < 0.2:
+                # A close-only typo can leave open, high and low correctly scaled.
+                for col in ("open", "high", "low", "close"):
+                    j = out.columns.get_loc(col)
+                    value = float(out.iat[i, j])
+                    if abs(value / factor / prev - 1.0) < 0.5:
+                        out.iat[i, j] = value / factor
+                close = float(out["close"].iloc[i])
+                out.iat[i, out.columns.get_loc("high")] = max(close, out["high"].iloc[i])
+                out.iat[i, out.columns.get_loc("low")] = min(close, out["low"].iloc[i])
+        prev = close
     return out
 
 
@@ -189,12 +188,8 @@ def _save_cached_df(cache_path: Path, ticker: str, df: pd.DataFrame) -> None:
         "ticker": ticker,
         "cached_at": datetime.now(timezone.utc).isoformat(),
         "dates": [d.strftime("%Y-%m-%d") for d in df.index],
-        "open": [round(float(x), 6) for x in df["open"]],
-        "high": [round(float(x), 6) for x in df["high"]],
-        "low": [round(float(x), 6) for x in df["low"]],
-        "close": [round(float(x), 6) for x in df["close"]],
-        "raw_close": [round(float(x), 6) for x in df["raw_close"]],
-        "volume": [float(x) for x in df["volume"]],
+        **{col: df[col].to_numpy(dtype=float).tolist()
+           for col in ("open", "high", "low", "close", "raw_close", "volume")},
     }
     with open(cache_path, "w", encoding="utf-8") as f:
         json.dump(records, f)
@@ -227,8 +222,11 @@ def fetch_all_market_data(
     tickers: Optional[Iterable[str]] = None,
     force_refresh: bool = False,
     cache_dir: Path = CACHE_DIR,
+    cache_only: bool = False,
 ) -> Dict[str, pd.DataFrame]:
     """Fetch all target US/UK leveraged ETFs and macro benchmarks."""
+    if cache_only and force_refresh:
+        raise ValueError("cache_only and force_refresh are mutually exclusive")
     if tickers is None:
         all_tickers = [a.ticker for a in TARGET_ASSETS] + list(BENCHMARK_TICKERS)
     else:
@@ -239,6 +237,12 @@ def fetch_all_market_data(
     sess = requests.Session()
     data: Dict[str, pd.DataFrame] = {}
     for t in unique_tickers:
+        if cache_only:
+            cached = _load_cached_df(cache_dir / _safe_cache_name(t))
+            if cached is None or cached.empty:
+                raise ValueError(f"Missing or invalid cache for {t}")
+            data[t] = cached
+            continue
         data[t] = fetch_yahoo_ohlcv(
             t,
             cache_dir=cache_dir,

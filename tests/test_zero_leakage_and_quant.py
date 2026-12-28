@@ -15,7 +15,7 @@ from usuk_quant.data.fetcher import _clean_extreme_bad_ticks
 from usuk_quant.data.synthetic import build_extended_leveraged_series
 from usuk_quant.engine.backtester import run_backtest
 from usuk_quant.engine.genome import StrategyGenome, default_genome_for_leverage, generate_artistic_weights
-from usuk_quant.evolution.ml_predictor import run_purged_walk_forward_ml
+from usuk_quant.evolution.ml_predictor import run_purged_walk_forward_ml, run_purged_walk_forward_meta_ml
 from usuk_quant.evolution.genetic_evolver import _stable_asset_seed
 from usuk_quant.evolution.ledger import fingerprint_frame, record_evolution_run
 from usuk_quant.indicators.quant_signals import (
@@ -190,11 +190,12 @@ def test_precomputed_underlying_indicators_preserve_feature_frame():
 
 
 def test_bad_tick_repair_guard():
-    """Isolated 10x Yahoo data typo that reverts next day should be cleanly interpolated."""
+    """An obvious 10x unit typo must be corrected even without a future bar."""
     df = _make_mock_ohlcv(periods=30, seed=5)
     orig_val = float(df["close"].iloc[15])
     df.iloc[15, df.columns.get_loc("close")] = orig_val * 10.0
     cleaned = _clean_extreme_bad_ticks(df, ticker="TEST")
+    pd.testing.assert_frame_equal(cleaned.iloc[:16], _clean_extreme_bad_ticks(df.iloc[:16]))
     assert abs(float(cleaned["close"].iloc[15]) - orig_val) / orig_val < 0.15
 
 
@@ -267,6 +268,9 @@ def test_dashboard_snapshot_contract():
     with open(snap_path, "r", encoding="utf-8") as f:
         snap = json.load(f)
 
+    from usuk_quant.pipeline import validate_snapshot_invariants
+    registry = json.loads((DATA_DIR / "champions.json").read_text())
+    validate_snapshot_invariants(snap, registry)
     assert snap["schema_version"] == "1.0.0"
     expected_keys = [a.key for a in TARGET_ASSETS]
     assert snap["meta"]["asset_order"] == expected_keys
@@ -417,3 +421,80 @@ def test_four_ai_evolution_strategies():
     drift_info = detect_regime_drift(feat_drift, oos_brier=0.22, base_generations=10)
     assert drift_info["drift_alert"] is True
     assert drift_info["adaptive_generations"] > 10
+
+
+@pytest.mark.parametrize("model", [run_purged_walk_forward_ml, run_purged_walk_forward_meta_ml])
+def test_future_observations_cannot_rewrite_past_model_decisions(model):
+    raw = _make_mock_universe(periods=850)
+    feat = build_asset_feature_frame(ASSET_BY_KEY["TQQQ"], raw["TQQQ"], raw)
+    # Predictable alternating regimes ensure the test exercises both SHADOW and ACTIVE.
+    i = np.arange(len(feat))
+    stress = (i // 70) % 2
+    feat["u_close"] = 100 * np.cumprod(1 + np.where(stress, (-1.0) ** i * 0.04, 0.001))
+    feat["u_dist_sma200_pct"] = stress * 5.0
+    opts = dict(min_train_rows=180, retrain_step=100)
+    short = model(feat.iloc[:667], **opts)
+    full = model(feat, **opts)
+    np.testing.assert_allclose(short.probs, full.probs[:667], atol=1e-12)
+    np.testing.assert_allclose(short.strategy_probs, full.strategy_probs[:667], atol=1e-12)
+    assert np.isnan(short.strategy_probs[:490]).all()
+    assert np.isfinite(short.strategy_probs[-1])
+    assert short.latest_prob_pct == pytest.approx(100 * full.probs[666])
+
+
+def test_portfolio_rotation_charges_each_executed_leg_once():
+    from types import SimpleNamespace
+    from usuk_quant.engine.portfolio import build_multi_asset_portfolio
+
+    idx = pd.bdate_range("2024-01-01", periods=30)
+    specs = [ASSET_BY_KEY[k] for k in ("TQQQ", "SOXL4_L")]
+    frame = pd.DataFrame({"a_close": 100.0, "close": 100.0, "u_roc20_pct": 0.0}, index=idx)
+    weights = np.zeros(30)
+    weights[:10] = weights[-1] = 1.0  # Last signal has no execution yet.
+    results = {a.key: SimpleNamespace(equity_curve=frame.close, weights=w)
+               for a, w in zip(specs, [weights, 1.0 - weights])}
+    portfolio = build_multi_asset_portfolio("rotation", "", specs, results, {a.key: frame for a in specs}, frame)
+    m = portfolio["metrics"]
+    assert m["total_cost_drag_pct"] == 0.45
+    assert m["annual_turnover"] == 25.2
+    assert m["trade_count"] == 3
+    assert m["total_return_pct"] == -0.45
+
+
+def test_light_backtest_includes_executed_trades_only(monkeypatch):
+    raw = _make_mock_universe(periods=320)
+    asset = ASSET_BY_KEY["TQQQ"]
+    feat = build_asset_feature_frame(asset, raw["TQQQ"], raw)
+    w = np.zeros(len(feat))
+    w[20:80] = w[-1] = 1.0
+    monkeypatch.setattr("usuk_quant.engine.backtester.generate_artistic_weights",
+                        lambda *args, **kwargs: (w, ["HOLD"] * len(w), [""] * len(w), w))
+    light = run_backtest(feat, asset, StrategyGenome(), collect_details=False)
+    full = run_backtest(feat, asset, StrategyGenome())
+    assert light.metrics["trade_count"] == full.metrics["trade_count"] == len(full.trades) == 2
+    assert not light.trades
+
+
+def test_failed_publication_keeps_registry_history_and_snapshot_intact(tmp_path, monkeypatch):
+    from usuk_quant import pipeline
+
+    raw = _make_mock_universe(periods=420)
+    for asset in TARGET_ASSETS:
+        raw[asset.ticker] = raw[asset.underlying].copy()
+    registry = tmp_path / "champions.json"
+    registry.write_bytes((DATA_DIR / "champions.json").read_bytes())
+    original = {p.name: p.read_bytes() for p in tmp_path.iterdir()}
+    staged = json.loads(registry.read_text())
+    staged["TQQQ"]["version"] += 1
+
+    def reject(snapshot, proposed):
+        assert proposed["TQQQ"]["version"] == staged["TQQQ"]["version"]
+        raise ValueError("Rejected before publication")
+
+    monkeypatch.setattr(pipeline, "validate_snapshot_invariants", reject)
+    with pytest.raises(ValueError, match="Rejected before publication"):
+        pipeline.run_full_pipeline(
+            evolve=False, market=pipeline.prepare_market(raw), staged_registry=staged,
+            champions_path=registry, output_path=tmp_path / "dashboard_snapshot.json",
+        )
+    assert {p.name: p.read_bytes() for p in tmp_path.iterdir()} == original

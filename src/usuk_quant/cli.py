@@ -20,7 +20,9 @@ def main(argv: list[str] | None = None) -> int:
         default="evolve",
         help="evolve: run Purged Walk-Forward Genetic Evolution + Champion/Challenger guardrail; daily: score with active Champions",
     )
-    parser.add_argument(
+    data = parser.add_mutually_exclusive_group()
+    data.add_argument("--cache-only", action="store_true", help="Use existing local prices without network access")
+    data.add_argument(
         "--force-refresh",
         action="store_true",
         help="Bypass local Yahoo Finance disk cache and download fresh market data",
@@ -48,6 +50,7 @@ def main(argv: list[str] | None = None) -> int:
     snapshot = run_full_pipeline(
         evolve=(args.mode == "evolve"),
         force_refresh=args.force_refresh,
+        cache_only=args.cache_only,
         generations=args.generations,
         population_size=args.population,
         seed=args.seed,

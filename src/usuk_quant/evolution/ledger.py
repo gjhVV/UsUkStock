@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import subprocess
+from tempfile import NamedTemporaryFile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List
@@ -33,11 +34,22 @@ def _read_jsonl(path: Path) -> List[Dict[str, Any]]:
     return rows
 
 
-def _write_jsonl(path: Path, rows: List[Dict[str, Any]]) -> None:
+def atomic_write(path: Path, text: str) -> None:
+    """Replace one complete file on its own filesystem, never a partial JSON document."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
-        for r in rows:
-            f.write(json.dumps(r, ensure_ascii=False) + "\n")
+    output = NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, delete=False)
+    temp = Path(output.name)
+    try:
+        with output:
+            output.write(text)
+        temp.chmod(path.stat().st_mode if path.exists() else 0o644)
+        temp.replace(path)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+def write_jsonl(path: Path, rows: List[Dict[str, Any]]) -> None:
+    atomic_write(path, "".join(json.dumps(r, ensure_ascii=False, allow_nan=False) + "\n" for r in rows))
 
 
 def fingerprint_frame(frame: pd.DataFrame) -> str:
@@ -87,17 +99,19 @@ def record_daily_signals(
     signals: List[Dict[str, Any]],
     path: Path = SIGNAL_LEDGER_PATH,
     max_rows: int = 2000,
+    *, persist: bool = True,
 ) -> List[Dict[str, Any]]:
-    """Idempotently upsert today's live signals keyed by (date, asset_key)."""
+    """Freeze the first declaration per date and asset, including during off-hours reruns."""
     existing = _read_jsonl(path)
-    by_id = {(r.get("date"), r.get("asset_key")): r for r in existing}
-    for sig in signals:
-        by_id[(sig.get("date"), sig.get("asset_key"))] = sig
+    by_id = {}
+    for sig in existing + signals:
+        by_id.setdefault((sig.get("date"), sig.get("asset_key")), sig)
 
     merged = sorted(by_id.values(), key=lambda r: (str(r.get("date", "")), str(r.get("asset_key", ""))))
     if len(merged) > max_rows:
         merged = merged[-max_rows:]
-    _write_jsonl(path, merged)
+    if persist:
+        write_jsonl(path, merged)
     return merged
 
 
@@ -105,6 +119,7 @@ def record_evolution_run(
     summary: Dict[str, Any],
     path: Path = EVOLUTION_HISTORY_PATH,
     max_rows: int = 365,
+    *, persist: bool = True,
 ) -> List[Dict[str, Any]]:
     """Append an AI evolution audit record (one per run/day)."""
     existing = _read_jsonl(path)
@@ -121,5 +136,6 @@ def record_evolution_run(
     filtered.append(entry)
     if len(filtered) > max_rows:
         filtered = filtered[-max_rows:]
-    _write_jsonl(path, filtered)
+    if persist:
+        write_jsonl(path, filtered)
     return filtered

@@ -64,7 +64,7 @@ def build_multi_asset_portfolio(
     for j, asset in enumerate(asset_specs):
         res = results_by_key[asset.key]
         feat = features_by_key[asset.key]
-        c_ser = feat["a_close"].reindex(dt_index).ffill().bfill()
+        c_ser = feat["a_close"].reindex(dt_index, method="ffill")
         r_ser = c_ser.pct_change().fillna(0.0).clip(-0.95, 3.0)
         w_ser = pd.Series(res.weights, index=res.equity_curve.index).reindex(dt_index).ffill().fillna(0.0)
         m_ser = feat["u_roc20_pct"].reindex(dt_index).ffill().fillna(0.0)
@@ -77,30 +77,20 @@ def build_multi_asset_portfolio(
     cash_r = cash_c.pct_change().fillna(0.0).clip(-0.01, 0.01).to_numpy(dtype=float)
 
     cap = float(np.clip(core_equity_cap, 0.25, 1.0))
-    port_w = np.zeros((n, k), dtype=float)
-    for i in range(n):
-        active = raw_weights[i]
-        if np.sum(active) <= 1e-6:
-            continue
-        mom_tilt = 1.0 + np.clip(mom_scores[i] / 25.0, -0.35, 0.45)
-        pref = inv_lev * mom_tilt
-        pref = pref / max(1e-9, float(np.sum(pref)))
-        desired = pref * active
-        total_w = float(np.sum(desired))
-        max_allowed = float(np.max(active))
-        if total_w > 1e-6 and total_w < max_allowed:
-            scale = min(1.0 / total_w, max_allowed / total_w)
-            desired = desired * scale
-        if np.sum(desired) > 1.0:
-            desired = desired / np.sum(desired)
-        port_w[i] = desired * cap
+    pref = inv_lev * (1.0 + np.clip(mom_scores / 25.0, -0.35, 0.45))
+    port_w = raw_weights * (pref / pref.sum(axis=1, keepdims=True))
+    port_w[raw_weights.sum(axis=1) <= 1e-6] = 0.0
+    totals = port_w.sum(axis=1)
+    active = totals > 1e-6
+    port_w[active] *= (np.minimum(1.0, raw_weights[active].max(axis=1)) / totals[active])[:, None]
+    port_w *= cap
 
     # Optional Uncorrelated Gold-Trend Macro Diversifier (GLD > SMA100 & ROC20 > 0 -> GLD, else BIL)
     use_gold = gold_df is not None and not gold_df.empty
     gold_w = np.zeros(n, dtype=float)
     gold_r = np.zeros(n, dtype=float)
     if use_gold:
-        g_c = gold_df["close"].sort_index().reindex(dt_index).ffill().bfill()
+        g_c = gold_df["close"].sort_index().reindex(dt_index, method="ffill")
         gold_r = g_c.pct_change().fillna(0.0).clip(-0.25, 0.25).to_numpy(dtype=float)
         g_sma100 = g_c.rolling(100, min_periods=20).mean()
         g_roc20 = g_c.pct_change(20).fillna(0.0)
@@ -110,23 +100,16 @@ def build_multi_asset_portfolio(
 
     # Strict T+1 execution
     exec_w = np.vstack([np.zeros((1, k)), port_w[:-1]])
-    prev_exec_w = np.vstack([np.zeros((1, k)), exec_w[:-1]])
-    dw = np.abs(exec_w - prev_exec_w)
-    daily_cost = np.sum(dw * cost_rates[None, :], axis=1)
-
-    exec_gold_w = np.concatenate(([0.0], gold_w[:-1])) if use_gold else np.zeros(n, dtype=float)
-    gold_cost = np.abs(np.diff(exec_gold_w, prepend=0.0)) * 0.001 if use_gold else np.zeros(n, dtype=float)
-
-    total_invested = np.clip(np.sum(exec_w, axis=1) + exec_gold_w, 0.0, 1.0)
-    cash_w = np.clip(1.0 - total_invested, 0.0, 1.0)
-    strat_ret = (
-        np.sum(exec_w * a_rets, axis=1)
-        + exec_gold_w * gold_r
-        + cash_w * cash_r
-        - daily_cost
-        - gold_cost
-    )
-    pure_cash_ret = np.sum(exec_w * a_rets, axis=1) + exec_gold_w * gold_r - daily_cost - gold_cost
+    invested_rets = a_rets
+    if use_gold:
+        exec_w = np.column_stack((exec_w, np.r_[0.0, gold_w[:-1]]))
+        cost_rates = np.append(cost_rates, 0.001)
+        invested_rets = np.column_stack((a_rets, gold_r))
+    total_invested = np.clip(exec_w.sum(axis=1), 0.0, 1.0)
+    dw = np.abs(np.diff(exec_w, axis=0, prepend=0.0))
+    daily_cost = (dw * cost_rates).sum(axis=1)
+    pure_cash_ret = (exec_w * invested_rets).sum(axis=1) - daily_cost
+    strat_ret = pure_cash_ret + (1.0 - total_invested) * cash_r
     strat_ret[0] = 0.0
     pure_cash_ret[0] = 0.0
 
@@ -136,14 +119,12 @@ def build_multi_asset_portfolio(
     bh_port_ret = np.diff(bh_port_eq, prepend=bh_port_eq[0]) / np.maximum(1e-9, np.concatenate(([bh_port_eq[0]], bh_port_eq[:-1])))
     bh_port_ret[0] = 0.0
 
-    avg_cost = float(np.mean(cost_rates))
     metrics = compute_performance_metrics(
         strat_rets=strat_ret,
         bh_rets=bh_port_ret,
-        weights=total_invested,
-        cost_rate=avg_cost,
+        weights=exec_w,
+        cost_rate=cost_rates,
         pure_cash_rets=pure_cash_ret,
-        trades=[],
     )
 
     eq = np.cumprod(1.0 + strat_ret)
