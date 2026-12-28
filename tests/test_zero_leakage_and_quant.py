@@ -284,3 +284,136 @@ def test_dashboard_snapshot_contract():
         # Verify AI strategy beats Buy & Hold on extended 16Y AND actual exchange data
         assert a["actual_backtest"]["metrics"]["alpha_cagr_pct"] > 0.0, f"{key} failed to beat B&H on actual data"
         assert a["extended_backtest"]["metrics"]["alpha_cagr_pct"] > 0.0, f"{key} failed to beat B&H on extended data"
+        assert "committee" in sig and 0 <= sig["committee"]["conviction_score"] <= 100
+
+
+def test_investment_committee_brief_bounds():
+    """TradingAgents-style Bull/Bear/Risk committee produces bounded conviction and cited cases."""
+    from usuk_quant.engine.committee import build_committee_brief
+
+    raw = _make_mock_universe(periods=300)
+    asset = ASSET_BY_KEY["TQQQ"]
+    feat = build_asset_feature_frame(asset, raw["TQQQ"], raw)
+    brief = build_committee_brief(asset, feat.iloc[-1], target_weight_pct=75.0, ai_win_prob_pct=62.0)
+
+    assert 5 <= brief["conviction_score"] <= 98
+    assert brief["stance"] in ("CAPITAL_PRESERVATION", "AGGRESSIVE", "BALANCED", "DEFENSIVE")
+    assert len(brief["bull_case"]) > 0 and len(brief["bear_case"]) > 0
+
+
+def test_runtime_snapshot_invariant_validator():
+    """Runtime boundary validator rejects corrupted weights/alpha and accepts valid snapshots."""
+    from usuk_quant.pipeline import validate_snapshot_invariants
+
+    snap_path = DATA_DIR / "dashboard_snapshot.json"
+    if not snap_path.exists():
+        pytest.skip("dashboard_snapshot.json not yet generated")
+
+    with open(snap_path, "r", encoding="utf-8") as f:
+        snap = json.load(f)
+
+    validate_snapshot_invariants(snap)
+
+    bad = json.loads(json.dumps(snap))
+    bad["assets"]["TQQQ"]["live_signal"]["target_weight_pct"] = 150.0
+    with pytest.raises(ValueError, match="target_weight_pct"):
+        validate_snapshot_invariants(bad)
+
+
+def test_causal_fear_greed_and_fear_boost():
+    """Fear & Greed composite is bounded [0, 100], causal, and triggers C_FEAR_BOOST on extreme fear."""
+    raw = _make_mock_universe(periods=320)
+    mac = compute_macro_indicators(raw)
+    assert "fear_greed_score" in mac.columns
+    assert np.all((mac["fear_greed_score"] >= 0.0) & (mac["fear_greed_score"] <= 100.0))
+
+    asset = ASSET_BY_KEY["TQQQ"]
+    feat = build_asset_feature_frame(asset, raw["TQQQ"], raw, macro_df=mac)
+    # Force an extreme fear + oversold + VIX peak-out bar on the last row
+    feat.iloc[-1, feat.columns.get_loc("fear_greed_score")] = 10.0
+    feat.iloc[-1, feat.columns.get_loc("u_rsi2")] = 8.0
+    feat.iloc[-1, feat.columns.get_loc("vix_off_peak_pct")] = -3.0
+    feat.iloc[-1, feat.columns.get_loc("u_dist_sma200_pct")] = -8.0
+
+    g = StrategyGenome(fg_fear_th=15.0, fg_fear_floor=0.50)
+    w, tags, _, _ = generate_artistic_weights(feat, g, leverage=3.0)
+    assert w[-1] >= 0.50
+    assert tags[-1] == "FEAR_SNIPER_BUY"
+
+
+def test_chop14_and_adx14_strategy_layers():
+    """CHOP14 and ADX14/DI indicators are bounded, backward-compatible, and adjust weights causally."""
+    raw = _make_mock_universe(periods=320)
+    asset = ASSET_BY_KEY["TQQQ"]
+    feat = build_asset_feature_frame(asset, raw["TQQQ"], raw)
+
+    assert np.all((feat["u_chop14"] >= 0.0) & (feat["u_chop14"] <= 100.0))
+    assert np.all((feat["u_adx14"] >= 0.0) & (feat["u_adx14"] <= 100.0))
+
+    # Force a clean bull bar with moderate vol (target ~0.75) to test dampen & boost cleanly
+    feat.iloc[-1, feat.columns.get_loc("u_dist_sma200_pct")] = 10.0
+    feat.iloc[-1, feat.columns.get_loc("u_vol20_ann")] = 40.0
+    feat.iloc[-1, feat.columns.get_loc("vix_level")] = 16.0
+    feat.iloc[-1, feat.columns.get_loc("vix_term_ratio")] = 0.90
+    feat.iloc[-1, feat.columns.get_loc("u_wavelet_ratio")] = 1.0
+    feat.iloc[-1, feat.columns.get_loc("u_kalman_slope5_pct")] = 0.0
+    feat.iloc[-1, feat.columns.get_loc("u_price_z20")] = 0.5
+    feat.iloc[-1, feat.columns.get_loc("u_rsi14")] = 55.0
+    feat.iloc[-1, feat.columns.get_loc("u_chop14")] = 68.0
+    feat.iloc[-1, feat.columns.get_loc("u_adx14")] = 32.0
+    feat.iloc[-1, feat.columns.get_loc("u_pdi14")] = 35.0
+    feat.iloc[-1, feat.columns.get_loc("u_mdi14")] = 12.0
+
+    g_neutral = StrategyGenome(vol_target_ann=30.0, vol_scale_power=1.0, min_rebalance_delta=0.10, chop14_dampen=1.0, adx14_boost=0.0)
+    g_chop = StrategyGenome(vol_target_ann=30.0, vol_scale_power=1.0, min_rebalance_delta=0.10, chop14_th=61.8, chop14_dampen=0.75, adx14_boost=0.0)
+    g_adx = StrategyGenome(vol_target_ann=30.0, vol_scale_power=1.0, min_rebalance_delta=0.10, chop14_dampen=1.0, adx14_th=25.0, adx14_boost=0.20)
+
+    w_neu, _, _, _ = generate_artistic_weights(feat, g_neutral, leverage=3.0)
+    w_chp, _, _, _ = generate_artistic_weights(feat, g_chop, leverage=3.0)
+    w_adx, _, _, _ = generate_artistic_weights(feat, g_adx, leverage=3.0)
+
+    assert w_chp[-1] < w_neu[-1]
+    assert w_adx[-1] > w_neu[-1]
+
+
+def test_four_ai_evolution_strategies():
+    """Verify Micro-Mutation, Purged Meta-Labeling, 2-Expert MoE, and Drift Detector invariants."""
+    from usuk_quant.evolution.genetic_evolver import _micro_mutate
+    from usuk_quant.evolution.ml_predictor import run_purged_walk_forward_meta_ml
+    from usuk_quant.pipeline import detect_regime_drift
+
+    raw = _make_mock_universe(periods=720)
+    asset = ASSET_BY_KEY["TQQQ"]
+    feat = build_asset_feature_frame(asset, raw["TQQQ"], raw)
+
+    # 1. Micro-Mutation mutates only a small subset of genes (preserving >= 75% of genome)
+    g0 = default_genome_for_leverage(3.0)
+    g1 = _micro_mutate(g0, np.random.default_rng(7), sigma_mult=1.0)
+    d0, d1 = g0.to_dict(), g1.to_dict()
+    changed = [k for k in d0 if d0[k] != d1[k]]
+    assert 1 <= len(changed) <= 6
+
+    # 2. Purged Walk-Forward Meta-Labeler produces bounded probabilities
+    meta_rep = run_purged_walk_forward_meta_ml(feat, leverage=3.0, min_train_rows=180, retrain_step=120)
+    assert len(meta_rep.probs) == len(feat)
+    assert np.all((meta_rep.probs >= 0.0) & (meta_rep.probs <= 1.0))
+    assert meta_rep.model_status in ("ACTIVE", "SHADOW")
+
+    # 3. 2-Expert MoE + Meta-Labeling bet-sizing adjust weights cleanly without breaking [0, 1]
+    ml_probs = np.full(len(feat), 0.72)
+    meta_hi = np.full(len(feat), 0.80)
+    meta_lo = np.full(len(feat), 0.20)
+    g_meta = StrategyGenome(vol_target_ann=35.0, meta_weight=0.35, moe_calm_boost=0.15, moe_stress_dampen=0.80)
+    w_hi, _, _, _ = generate_artistic_weights(feat, g_meta, ml_probs=ml_probs, meta_probs=meta_hi, leverage=3.0)
+    w_lo, _, _, _ = generate_artistic_weights(feat, g_meta, ml_probs=ml_probs, meta_probs=meta_lo, leverage=3.0)
+    assert np.all((w_hi >= 0.0) & (w_hi <= 1.0))
+    assert np.all((w_lo >= 0.0) & (w_lo <= 1.0))
+    assert float(np.mean(w_hi)) >= float(np.mean(w_lo))
+
+    # 4. Drift detector flags high-volatility regime shift and boosts evolution budget
+    feat_drift = feat.copy()
+    feat_drift.iloc[-1, feat_drift.columns.get_loc("u_vol_ratio_10_60")] = 1.90
+    feat_drift.iloc[-1, feat_drift.columns.get_loc("vix_term_ratio")] = 1.08
+    drift_info = detect_regime_drift(feat_drift, oos_brier=0.22, base_generations=10)
+    assert drift_info["drift_alert"] is True
+    assert drift_info["adaptive_generations"] > 10

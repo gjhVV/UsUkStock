@@ -255,6 +255,25 @@ def compute_underlying_indicators(u_df: pd.DataFrame, prefix: str = "u_") -> pd.
     rsi14 = _wilder_rsi(c, 14)
     atr14_pct = _atr_pct(h, l, c, 14)
 
+    # Causal TradingView Choppiness Index (14D) & Wilder ADX/DI+/DI- (14D)
+    sh = pd.Series(h, index=df.index)
+    sl = pd.Series(l, index=df.index)
+    prev_c = sc.shift(1).bfill()
+    tr = np.maximum(sh - sl, np.maximum((sh - prev_c).abs(), (sl - prev_c).abs()))
+    tr_sum14 = tr.rolling(14, min_periods=5).sum()
+    hl_rng14 = (sh.rolling(14, min_periods=5).max() - sl.rolling(14, min_periods=5).min()).clip(lower=1e-9)
+    chop14 = (100.0 * np.log10((tr_sum14 / hl_rng14).clip(lower=1.0)) / math.log10(14.0)).fillna(50.0).clip(0.0, 100.0)
+
+    up_move = sh.diff().fillna(0.0)
+    down_move = (-sl.diff()).fillna(0.0)
+    plus_dm = pd.Series(np.where((up_move > down_move) & (up_move > 0.0), up_move, 0.0), index=df.index)
+    minus_dm = pd.Series(np.where((down_move > up_move) & (down_move > 0.0), down_move, 0.0), index=df.index)
+    atr14_raw = tr.ewm(alpha=1.0 / 14.0, adjust=False, min_periods=1).mean().clip(lower=1e-9)
+    pdi14 = (100.0 * plus_dm.ewm(alpha=1.0 / 14.0, adjust=False).mean() / atr14_raw).fillna(0.0).clip(0.0, 100.0)
+    mdi14 = (100.0 * minus_dm.ewm(alpha=1.0 / 14.0, adjust=False).mean() / atr14_raw).fillna(0.0).clip(0.0, 100.0)
+    dx14 = (100.0 * (pdi14 - mdi14).abs() / (pdi14 + mdi14).clip(lower=1e-9)).fillna(0.0)
+    adx14 = dx14.ewm(alpha=1.0 / 14.0, adjust=False).mean().fillna(20.0).clip(0.0, 100.0)
+
     out = pd.DataFrame(
         {
             f"{prefix}close": c,
@@ -289,6 +308,11 @@ def compute_underlying_indicators(u_df: pd.DataFrame, prefix: str = "u_") -> pd.
             f"{prefix}rsi5": rsi5,
             f"{prefix}rsi14": rsi14,
             f"{prefix}atr14_pct": atr14_pct,
+            f"{prefix}chop14": chop14,
+            f"{prefix}adx14": adx14,
+            f"{prefix}pdi14": pdi14,
+            f"{prefix}mdi14": mdi14,
+            f"{prefix}di_spread": pdi14 - mdi14,
         },
         index=df.index,
     )
@@ -321,6 +345,31 @@ def compute_macro_indicators(raw_data: Dict[str, pd.DataFrame]) -> pd.DataFrame:
     spy_dist200_pct = ((spy_c / spy_sma200.clip(lower=1e-9)) - 1.0) * 100.0
     spy_roc20_pct = spy_c.pct_change(20).fillna(0.0) * 100.0
 
+    # Causal Fear & Greed Composite (0..100, 252d rolling percentile rank)
+    def _pct_rank_252(ser: pd.Series, invert: bool = False) -> pd.Series:
+        sc = ser.rolling(252, min_periods=40).apply(
+            lambda arr: float(np.mean(arr <= arr[-1]) * 100.0), raw=True
+        ).fillna(50.0)
+        return (100.0 - sc) if invert else sc
+
+    fg_mom = _pct_rank_252(spy_c / spy_c.rolling(125, min_periods=30).mean().clip(lower=1e-9) - 1.0)
+    fg_vix = _pct_rank_252(vix / vix.rolling(50, min_periods=20).mean().clip(lower=1.0) - 1.0, invert=True)
+    if all(sym in raw_data for sym in ("HYG", "IEF", "TLT")):
+        hyg_c = raw_data["HYG"]["close"].reindex(idx).ffill().bfill()
+        ief_c = raw_data["IEF"]["close"].reindex(idx).ffill().bfill()
+        tlt_c = raw_data["TLT"]["close"].reindex(idx).ffill().bfill()
+        fg_credit = _pct_rank_252((hyg_c / ief_c.clip(lower=1e-9)).pct_change(20).fillna(0.0))
+        fg_safe = _pct_rank_252((spy_c / tlt_c.clip(lower=1e-9)).pct_change(20).fillna(0.0))
+        fear_greed_score = (fg_mom + fg_vix + fg_credit + fg_safe) / 4.0
+    else:
+        fear_greed_score = (fg_mom + fg_vix) / 2.0
+
+    # Dual-Index O'Neil Market Pulse (SPY + QQQ Distribution Days & Follow-Through Day)
+    from usuk_quant.indicators.market_pulse import compute_dual_index_market_pulse
+
+    qqq_raw = raw_data.get("QQQ", spy)
+    pulse_df = compute_dual_index_market_pulse(spy, qqq_raw)
+
     return pd.DataFrame(
         {
             "vix_level": vix,
@@ -333,6 +382,14 @@ def compute_macro_indicators(raw_data: Dict[str, pd.DataFrame]) -> pd.DataFrame:
             "tnx_chg20_bp": tnx_chg20_bp,
             "spy_dist200_pct": spy_dist200_pct,
             "spy_roc20_pct": spy_roc20_pct,
+            "fear_greed_score": fear_greed_score,
+            "pulse_dual_state": pulse_df["pulse_dual_state"],
+            "pulse_spy_state": pulse_df["pulse_spy_state"],
+            "pulse_qqq_state": pulse_df["pulse_qqq_state"],
+            "pulse_spy_dd": pulse_df["pulse_spy_dd"],
+            "pulse_qqq_dd": pulse_df["pulse_qqq_dd"],
+            "pulse_dd_max": pulse_df["pulse_dd_max"],
+            "pulse_ftd_recent": pulse_df["pulse_ftd_recent"],
         },
         index=idx,
     )

@@ -57,10 +57,13 @@
         📈 매수·매도 차트 &amp; 백테스트
       </button>
       <button class="tab-btn" role="tab" data-tab="evolution" aria-selected="false">
-        🧬 AI 자가진화 &amp; ML 랩
+        🧬 AI 자가진화 연구실
       </button>
       <button class="tab-btn" role="tab" data-tab="portfolio" aria-selected="false">
         🌐 US+UK 포트폴리오 &amp; 시뮬레이터
+      </button>
+      <button class="tab-btn" role="tab" data-tab="kis" aria-selected="false">
+        🏦 가상 모의투자 · 한투
       </button>
       <button class="tab-btn" role="tab" data-tab="audit" aria-selected="false">
         📋 시그널 원장 &amp; 무누수 검증
@@ -129,6 +132,14 @@
           <div class="seg-control" id="studio-period-toggle">
             <button class="seg-btn is-active" data-period="actual">실제 상장 구간</button>
             <button class="seg-btn" data-period="extended">16년 확장 (2010–2026)</button>
+          </div>
+          <div class="seg-control" id="studio-window-toggle">
+            <button class="seg-btn" data-win="1M">1M</button>
+            <button class="seg-btn" data-win="3M">3M</button>
+            <button class="seg-btn" data-win="6M">6M</button>
+            <button class="seg-btn" data-win="1Y">1Y</button>
+            <button class="seg-btn" data-win="3Y">3Y</button>
+            <button class="seg-btn is-active" data-win="ALL">ALL</button>
           </div>
           <div class="seg-control" id="studio-scale-toggle">
             <button class="seg-btn is-active" data-scale="logarithmic">로그 스케일</button>
@@ -201,6 +212,35 @@
       <div class="card panel-block" style="margin-top: 20px;">
         <div class="panel-header">
           <div>
+            <h3>시그널(진입 트리거)별 실전 승률 · 손익비 자가 감사</h3>
+            <p class="muted-sm">진입 태그별 종료 거래 승률·손익비(Payoff)·기대값·평균 보유일 및 최근 180일 안정성 추적</p>
+          </div>
+          <div id="top-trigger-banner" class="badge-pill v-promoted">최고 신뢰 시그널 집계 중...</div>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table compact" id="trigger-audit-table">
+            <thead>
+              <tr>
+                <th>진입 시그널 태그</th>
+                <th class="num">체결 수</th>
+                <th class="num">승률</th>
+                <th class="num">평균 이익</th>
+                <th class="num">평균 손실</th>
+                <th class="num">손익비(Payoff)</th>
+                <th class="num">기대값</th>
+                <th class="num">평균 보유</th>
+                <th class="num">최근 180일</th>
+                <th>신뢰 등급</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card panel-block" style="margin-top: 20px;">
+        <div class="panel-header">
+          <div>
             <h3>최근 매매 체결 원장 (Artistic Execution Log)</h3>
             <p class="muted-sm">매수·비중확대·과열분할익절·트레일링스탑·전량방어 사유 및 거래별 순손익</p>
           </div>
@@ -230,73 +270,238 @@
       </div>
     </section>
 
-    <!-- TAB 3: AI Evolution & ML Lab -->
+    <!-- TAB 3: Unified AI Self-Evolution & 24/7 Autonomous Research Lab -->
     <section id="tab-evolution" class="tab-panel">
-      <div class="studio-toolbar card">
-        <div class="asset-pills" id="evo-asset-pills"></div>
+      <div class="studio-toolbar card" style="margin-bottom: 18px;">
+        <div class="seg-control" id="evo-subview-toggle">
+          <button class="seg-btn is-active" data-subview="research">🧠 24/7 자율연구 &amp; UCB1 메모리</button>
+          <button class="seg-btn" data-subview="dna">🔬 종목별 Champion DNA &amp; ML</button>
+        </div>
         <div class="toolbar-right">
-          <span id="evo-verdict-badge" class="badge-pill"></span>
+          <span id="rlab-mode-badge" class="badge-pill v-promoted">모드 확인 중...</span>
         </div>
       </div>
 
-      <div id="evo-summary-grid" class="evo-summary-grid"></div>
-
-      <div class="chart-grid-2">
-        <div class="card chart-card">
-          <div class="panel-header">
-            <div>
-              <h3>세대별 유전 진화 적합도 곡선 (Multi-Fold In-Sample)</h3>
-              <p class="muted-sm">3개 시간순 하위 폴드 평균 + 최악 폴드 방어 점수로 과적합 없이 진화</p>
-            </div>
+      <!-- SUB-VIEW A: 24/7 Autonomous Research & UCB1 Self-Learning -->
+      <div id="evo-subview-research">
+        <div class="section-head" style="margin-top:0;">
+          <div>
+            <h2>🧠 24/7 통합 자가진화 · 자율 연구실 (MarketClock × UCB1 × Deflated OOS)</h2>
+            <p class="section-desc" id="rlab-clock-desc">영국 LSE · 미국 정규장 중 연구 엔진 100% 정지(TRADE_ONLY) · 장외·주말 자동 탐색 및 학습 메모리 누적</p>
           </div>
-          <div class="chart-box"><canvas id="chart-generation"></canvas></div>
         </div>
 
-        <div class="card chart-card">
-          <div class="panel-header">
-            <div>
-              <h3>Walk-Forward AI 3종 앙상블 피처 중요도</h3>
-              <p class="muted-sm">RobustLR(40%) + ExtraTrees(30%) + RBF-Nystroem(30%) · 안전 복리 국면 예측</p>
-            </div>
-          </div>
-          <div class="chart-box"><canvas id="chart-features"></canvas></div>
-        </div>
-      </div>
+        <div id="rlab-kpi-strip" class="kpi-strip"></div>
 
-      <div class="chart-grid-2" style="margin-top: 20px;">
-        <div class="card panel-block">
-          <div class="panel-header">
-            <div>
-              <h3>활성 Champion 전략 유전자 (Genome DNA)</h3>
-              <p class="muted-sm">OOS 가드레일을 통과해 현재 실전 시그널을 생성 중인 최적 파라미터</p>
+        <div class="chart-grid-2" style="margin-top: 18px;">
+          <div class="card chart-card">
+            <div class="panel-header">
+              <div>
+                <h3>UCB1 연구 전략(Arm) 자가학습 점수 분포</h3>
+                <p class="muted-sm">과거 OOS Calmar 개선 실적이 높은 전략 블록에 다음 탐색 예산을 자동 집중</p>
+              </div>
             </div>
+            <div class="chart-box"><canvas id="chart-rlab-arms"></canvas></div>
           </div>
-          <div id="genome-dna-grid" class="dna-grid"></div>
+
+          <div class="card chart-card">
+            <div class="panel-header">
+              <div>
+                <h3>누적 자율 연구 OOS Calmar 궤적 (★ = 신규 승격 돌파)</h3>
+                <p class="muted-sm">시간순 실험 기록과 Deflated OOS 허들을 돌파해 Champion에 오른 전략 표시</p>
+              </div>
+            </div>
+            <div class="chart-box"><canvas id="chart-rlab-timeline"></canvas></div>
+          </div>
         </div>
 
-        <div class="card panel-block">
-          <div class="panel-header">
-            <div>
-              <h3>오늘의 AI 예측 핵심 드라이버 &amp; 진화 히스토리</h3>
-              <p class="muted-sm">최신 장 마감 데이터 기준 상승(안전) / 경계(위험) 기여 요인</p>
+        <div class="chart-grid-2" style="margin-top: 20px;">
+          <div class="card panel-block">
+            <div class="panel-header">
+              <div>
+                <h3>🏆 자율 연구 신규 Champion 승격 돌파 기록</h3>
+                <p class="muted-sm">다중검정 방어막(Deflated OOS 허들)을 돌파해 실제 매매 전략으로 채택된 성과</p>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table compact" id="rlab-promos-table">
+                <thead>
+                  <tr>
+                    <th>시각 (UTC)</th>
+                    <th>종목</th>
+                    <th>돌파 Arm</th>
+                    <th class="num">OOS CAGR</th>
+                    <th class="num">OOS Calmar</th>
+                    <th class="num">ΔCalmar</th>
+                    <th>유전자 ID</th>
+                  </tr>
+                </thead>
+                <tbody></tbody>
+              </table>
             </div>
           </div>
-          <div id="ml-drivers-list" class="drivers-list"></div>
-          <h4 class="sub-head">최근 AI 진화 감사 로그</h4>
+
+          <div class="card panel-block">
+            <div class="panel-header">
+              <div>
+                <h3>종목별 자기학습 현황 &amp; 다음 탐색 계획</h3>
+                <p class="muted-sm">누적 시행이 늘수록 승격 허들이 자동 상향되며, UCB1이 다음 연구 블록을 선택합니다</p>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table compact" id="rlab-asset-table">
+                <thead>
+                  <tr>
+                    <th>종목</th>
+                    <th class="num">활성 Ver</th>
+                    <th class="num">현재 OOS</th>
+                    <th class="num">누적 실험</th>
+                    <th class="num">승격 허들</th>
+                    <th>다음 추천 Arm (UCB1)</th>
+                  </tr>
+                </thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <div class="card panel-block" style="margin-top: 20px;">
+          <div class="panel-header">
+            <div>
+              <h3>UCB1 연구 전략(Arm)별 학습 랭킹</h3>
+              <p class="muted-sm">7개 응집 연구 블록별 누적 탐색 횟수, OOS 개선율, 평균 ΔCalmar 및 승격 횟수</p>
+            </div>
+          </div>
           <div class="table-wrap">
-            <table class="data-table compact" id="evo-history-table">
+            <table class="data-table compact" id="rlab-arm-table">
               <thead>
                 <tr>
-                  <th>시장일</th>
-                  <th>모드</th>
-                  <th class="num">평균 OOS CAGR</th>
-                  <th class="num">B&amp;H OOS CAGR</th>
-                  <th class="num">평균 OOS MDD</th>
-                  <th>종목별 승격 판정</th>
+                  <th>연구 전략 (Arm)</th>
+                  <th class="num">탐색 수</th>
+                  <th class="num">OOS 개선율</th>
+                  <th class="num">평균 ΔCalmar</th>
+                  <th class="num">승격</th>
+                  <th class="num">UCB1 점수</th>
                 </tr>
               </thead>
               <tbody></tbody>
             </table>
+          </div>
+        </div>
+
+        <div class="card panel-block" style="margin-top: 20px;">
+          <div class="panel-header">
+            <div>
+              <h3>전체 자율 연구 실험 원장 (research_memory.jsonl)</h3>
+              <p class="muted-sm">평일 장외(09:30·13:30 KST) 및 주말 매 4시간마다 자동 누적되는 전체 실험 로그</p>
+            </div>
+            <div class="toolbar-right" style="gap:8px;">
+              <div class="seg-control" id="rlab-asset-filter">
+                <button class="seg-btn is-active" data-asset="ALL">전종목</button>
+                <button class="seg-btn" data-asset="TQQQ">TQQQ</button>
+                <button class="seg-btn" data-asset="SOXL">SOXL</button>
+                <button class="seg-btn" data-asset="QQQ5_L">QQQ5.L</button>
+                <button class="seg-btn" data-asset="SOXL4_L">SOXL4x</button>
+                <button class="seg-btn" data-asset="SMH3_L">SMH3.L</button>
+              </div>
+              <div class="seg-control" id="rlab-verdict-filter">
+                <button class="seg-btn is-active" data-verdict="ALL">전체</button>
+                <button class="seg-btn" data-verdict="PROMOTED">🏆 승격</button>
+                <button class="seg-btn" data-verdict="KEPT_CHAMPION">유지</button>
+                <button class="seg-btn" data-verdict="REJECTED_GUARDRAIL">차단</button>
+              </div>
+            </div>
+          </div>
+          <div class="table-wrap scroll-y">
+            <table class="data-table compact" id="rlab-rounds-table">
+              <thead>
+                <tr>
+                  <th>UTC 시각</th>
+                  <th>종목</th>
+                  <th>선택 Arm</th>
+                  <th class="num">OOS CAGR</th>
+                  <th class="num">OOS MDD</th>
+                  <th class="num">OOS Calmar</th>
+                  <th class="num">ΔCalmar</th>
+                  <th class="num">허들</th>
+                  <th>판정</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- SUB-VIEW B: Per-Asset Champion Genome DNA & Walk-Forward ML -->
+      <div id="evo-subview-dna" style="display:none;">
+        <div class="studio-toolbar card">
+          <div class="asset-pills" id="evo-asset-pills"></div>
+          <div class="toolbar-right">
+            <span id="evo-verdict-badge" class="badge-pill"></span>
+          </div>
+        </div>
+
+        <div id="evo-summary-grid" class="evo-summary-grid"></div>
+
+        <div class="chart-grid-2">
+          <div class="card chart-card">
+            <div class="panel-header">
+              <div>
+                <h3>세대별 유전 진화 적합도 곡선 (Multi-Fold In-Sample)</h3>
+                <p class="muted-sm">3개 시간순 하위 폴드 평균 + 최악 폴드 방어 점수로 과적합 없이 진화</p>
+              </div>
+            </div>
+            <div class="chart-box"><canvas id="chart-generation"></canvas></div>
+          </div>
+
+          <div class="card chart-card">
+            <div class="panel-header">
+              <div>
+                <h3>Walk-Forward AI 3종 앙상블 피처 중요도</h3>
+                <p class="muted-sm">RobustLR(40%) + ExtraTrees(30%) + RBF-Nystroem(30%) · 안전 복리 국면 예측</p>
+              </div>
+            </div>
+            <div class="chart-box"><canvas id="chart-features"></canvas></div>
+          </div>
+        </div>
+
+        <div class="chart-grid-2" style="margin-top: 20px;">
+          <div class="card panel-block">
+            <div class="panel-header">
+              <div>
+                <h3>활성 Champion 전략 유전자 (Genome DNA)</h3>
+                <p class="muted-sm">OOS 가드레일을 통과해 현재 실전 시그널을 생성 중인 최적 파라미터</p>
+              </div>
+            </div>
+            <div id="genome-dna-grid" class="dna-grid"></div>
+          </div>
+
+          <div class="card panel-block">
+            <div class="panel-header">
+              <div>
+                <h3>오늘의 AI 예측 핵심 드라이버 &amp; 진화 히스토리</h3>
+                <p class="muted-sm">최신 장 마감 데이터 기준 상승(안전) / 경계(위험) 기여 요인</p>
+              </div>
+            </div>
+            <div id="ml-drivers-list" class="drivers-list"></div>
+            <h4 class="sub-head">최근 AI 진화 감사 로그</h4>
+            <div class="table-wrap">
+              <table class="data-table compact" id="evo-history-table">
+                <thead>
+                  <tr>
+                    <th>시장일</th>
+                    <th>모드</th>
+                    <th class="num">평균 OOS CAGR</th>
+                    <th class="num">B&amp;H OOS CAGR</th>
+                    <th class="num">평균 OOS MDD</th>
+                    <th>종목별 승격 판정</th>
+                  </tr>
+                </thead>
+                <tbody></tbody>
+              </table>
+            </div>
           </div>
         </div>
       </div>
@@ -341,10 +546,94 @@
           <div id="port-alloc-bars" class="alloc-bars"></div>
         </div>
       </div>
+
+      <div class="card panel-block" style="margin-top: 20px;" id="inverse-lane-card">
+        <div class="panel-header">
+          <div>
+            <h3>🛡️ 별도 인버스 헷지 레인 (SQQQ · 코어 정배율 분리 장부)</h3>
+            <p class="muted-sm" id="inv-rule-summary">평소 98% BIL 현금 대기 · Dual Market Pulse CORRECTION + 실패반등 재이탈 + 3일 무진전 청산</p>
+          </div>
+          <span id="inv-status-badge" class="badge-pill v-kept">로딩 중...</span>
+        </div>
+        <div id="inv-kpi-strip" class="kpi-strip" style="margin-bottom: 14px;"></div>
+        <div class="table-wrap">
+          <table class="data-table compact" id="inv-trades-table">
+            <thead>
+              <tr>
+                <th>진입일</th>
+                <th>청산일</th>
+                <th class="num">진입가</th>
+                <th class="num">청산가</th>
+                <th class="num">보유일</th>
+                <th class="num">순손익</th>
+                <th>청산 사유</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
     </section>
 
     <!-- TAB 5: Audit & Methodology -->
     <section id="tab-audit" class="tab-panel">
+      <div class="card panel-block" style="margin-bottom: 20px;" id="forward-live-card">
+        <div class="panel-header">
+          <div>
+            <h3>🚀 라이브 포워드 트랙레코드 (Live Out-of-Time · 무백필 63거래일 검증)</h3>
+            <p class="muted-sm">매일 장 마감 후 원장(signal_ledger.jsonl)에 봉인된 시그널을 실제 T+1 거래소 수익률로만 사후 채점합니다</p>
+          </div>
+          <span id="flive-stage-badge" class="badge-pill v-promoted">집계 중...</span>
+        </div>
+        <div id="flive-kpi-strip" class="kpi-strip" style="margin-bottom: 14px;"></div>
+        <div class="table-wrap">
+          <table class="data-table compact" id="flive-asset-table">
+            <thead>
+              <tr>
+                <th>종목</th>
+                <th class="num">기록일</th>
+                <th class="num">채점(T+1)</th>
+                <th class="num">라이브 수익률</th>
+                <th class="num">단순보유</th>
+                <th class="num">초과(α)</th>
+                <th class="num">방향 적중률</th>
+                <th class="num">평균 비중</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card panel-block" style="margin-bottom: 20px;">
+        <div class="panel-header">
+          <div>
+            <h3>📡 전 종목 시그널 품질 운영 보고서 &amp; 외부 실전 연동 (Stance · Telegram)</h3>
+            <p class="muted-sm">5종목 16년 전체 종료 거래 기반 시그널 자가 감사 · 무백필 외부 리더보드 및 일간 브리핑 상태</p>
+          </div>
+          <span id="ops-top-badge" class="badge-pill v-promoted">집계 중...</span>
+        </div>
+        <div id="ops-integrations-strip" class="kpi-strip" style="margin-bottom: 14px;"></div>
+        <div class="table-wrap">
+          <table class="data-table compact" id="ops-trigger-table">
+            <thead>
+              <tr>
+                <th>전 종목 진입 시그널</th>
+                <th class="num">총 체결</th>
+                <th class="num">승률</th>
+                <th class="num">평균 이익</th>
+                <th class="num">평균 손실</th>
+                <th class="num">손익비</th>
+                <th class="num">기대값</th>
+                <th class="num">평균 보유</th>
+                <th>신뢰 등급</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+
       <div class="chart-grid-2">
         <div class="card panel-block">
           <div class="panel-header">
@@ -408,6 +697,120 @@
                 <th>국면(Regime)</th>
                 <th class="num">AI 안전확률</th>
                 <th>판단 근거</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 6: Account-Free 5-Asset Virtual Paper Simulator + KIS Overseas Paper -->
+    <section id="tab-kis" class="tab-panel">
+      <div class="section-head">
+        <div>
+          <h2>🧪 US+UK 5종목 가상 모의투자 시뮬레이터 (계좌 불필요 · 자동 DRY_RUN)</h2>
+          <p class="section-desc">증권사 계좌 없이 $100,000 가상 시드로 런던장(QQQ5·SOXL4x·SMH3) + 뉴욕장(TQQQ·SOXL) 5종목 리밸런싱 및 슬리피지(US 10bp / UK 25bp)를 매일 자동 추적합니다</p>
+        </div>
+      </div>
+
+      <div id="ibkr-kpis" class="stat-strip"></div>
+
+      <div class="card panel-block" style="margin-top: 18px; margin-bottom: 28px;">
+        <div class="panel-header">
+          <div>
+            <h3>5종목 가상 모의투자 보유 현황 vs AI 목표 비중</h3>
+            <p class="muted-sm">계좌 연동 없이 GitHub Actions 스케줄에 따라 매일 자동 시뮬레이션·기록됩니다</p>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table compact" id="ibkr-holdings-table">
+            <thead>
+              <tr>
+                <th>종목</th>
+                <th>시장·거래소</th>
+                <th class="num">현재가</th>
+                <th class="num">보유수량</th>
+                <th class="num">평가금액</th>
+                <th class="num">현재비중</th>
+                <th class="num">AI 목표비중</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="section-head">
+        <div>
+          <h2>🏦 한국투자증권 해외주식 모의투자 (VTS · TQQQ &amp; SOXL 전용)</h2>
+          <p class="section-desc">해외 모의투자 계좌 등록 시 즉시 실주문 연동 · 매도 우선(SELL→BUY) · 12% 데드밴드 · ±15bp 지정가 · +6% 갭상승 차단</p>
+        </div>
+      </div>
+
+      <div id="kis-kpis" class="stat-strip"></div>
+
+      <div class="split-2" style="margin-top: 18px;">
+        <div class="card panel-block">
+          <div class="panel-header">
+            <div>
+              <h3>현재 모의계좌 보유 현황 vs AI 목표 비중</h3>
+              <p class="muted-sm">미국 VTS 지원 종목(TQQQ·SOXL)만 자동 리밸런싱 대상에 포함됩니다</p>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table compact" id="kis-holdings-table">
+              <thead>
+                <tr>
+                  <th>종목</th>
+                  <th>거래소</th>
+                  <th class="num">현재가</th>
+                  <th class="num">보유수량</th>
+                  <th class="num">평가금액</th>
+                  <th class="num">현재비중</th>
+                  <th class="num">AI 목표비중</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card panel-block">
+          <div class="panel-header">
+            <div>
+              <h3>한투 VTS 실계좌(모의) 자동매매 연동 가이드</h3>
+              <p class="muted-sm">GitHub Actions 스케줄 (미국 개장 14:40 UTC / 마감전 20:45 UTC)</p>
+            </div>
+          </div>
+          <ul class="audit-list">
+            <li><strong>안전 기본값 (DRY_RUN):</strong> API 키가 없거나 <code>KIS_DRY_RUN=true</code>일 때는 <code>data/kis_paper_ledger.json</code> 가상 원장에만 시뮬레이션 기록됩니다.</li>
+            <li><strong>모의투자 실주문 전환:</strong> GitHub 저장소 <code>Settings → Secrets and variables → Actions</code>에 <code>KIS_APP_KEY</code>, <code>KIS_APP_SECRET</code>, <code>KIS_ACCOUNT_NO</code>를 등록하고 Variable <code>KIS_DRY_RUN=false</code>로 설정하세요.</li>
+            <li><strong>주문 최적화 정책:</strong> <code>TQQQ(NASD)</code>·<code>SOXL(AMEX)</code>만 <code>VTTT1002U/VTTT1001U</code> 지정가로 주문하며, 동일 기준일 중복 주문은 원장에서 자동 차단됩니다.</li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="card panel-block" style="margin-top: 20px;">
+        <div class="panel-header">
+          <div>
+            <h3>한투 모의투자 주문·체결 원장 (kis_paper_ledger.json)</h3>
+            <p class="muted-sm">최근 실행 이력 (최신순)</p>
+          </div>
+        </div>
+        <div class="table-wrap scroll-y">
+          <table class="data-table compact" id="kis-ledger-table">
+            <thead>
+              <tr>
+                <th>기준일</th>
+                <th>종목</th>
+                <th>거래소</th>
+                <th>매매</th>
+                <th class="num">수량</th>
+                <th class="num">지정가</th>
+                <th class="num">주문금액</th>
+                <th>상태</th>
+                <th>사유</th>
               </tr>
             </thead>
             <tbody></tbody>

@@ -1,0 +1,66 @@
+{
+  "broker": "IBKR",
+  "mode": "DRY_RUN",
+  "initial_cash_usd": 100000.0,
+  "cash_usd": 24915.15,
+  "holdings": {
+    "TQQQ": 873,
+    "SOXL": 0,
+    "QQQ5_L": 21876,
+    "SOXL4_L": 0,
+    "SMH3_L": 0
+  },
+  "last_updated": "2026-12-26T06:28:52Z",
+  "slippage_summary": {
+    "total_fills": 2,
+    "avg_slippage_bps": 17.38,
+    "us_avg_bps": 10.0,
+    "uk_avg_bps": 24.75
+  },
+  "history": [
+    {
+      "asset_key": "TQQQ",
+      "symbol": "TQQQ",
+      "market": "US",
+      "exchange": "NASDAQ",
+      "side": "BUY",
+      "qty": 873,
+      "signal_price": 54.49,
+      "limit_price": 54.5717,
+      "est_value_usd": 47617.35,
+      "current_weight_pct": 0.0,
+      "target_weight_pct": 47.6,
+      "delta_weight_pct": 47.6,
+      "expected_cost_bps": 10.0,
+      "reason": "EARLY_REVERSAL_BUY (0%→48%)",
+      "market_date": "2026-12-24",
+      "executed_qty": 873,
+      "fill_price": 54.5445,
+      "realized_slippage_bps": 10.0,
+      "status": "DRY_RUN_FILLED",
+      "timestamp_utc": "2026-12-26T06:28:52Z"
+    },
+    {
+      "asset_key": "QQQ5_L",
+      "symbol": "QQQ5",
+      "market": "UK",
+      "exchange": "LSEETF",
+      "side": "BUY",
+      "qty": 21876,
+      "signal_price": 1.2525,
+      "limit_price": 1.2544,
+      "est_value_usd": 27467.51,
+      "current_weight_pct": 0.0,
+      "target_weight_pct": 27.4,
+      "delta_weight_pct": 27.4,
+      "expected_cost_bps": 25.0,
+      "reason": "EARLY_REVERSAL_BUY (0%→27%)",
+      "market_date": "2026-12-24",
+      "executed_qty": 21876,
+      "fill_price": 1.2556,
+      "realized_slippage_bps": 24.75,
+      "status": "DRY_RUN_FILLED",
+      "timestamp_utc": "2026-12-26T06:28:52Z"
+    }
+  ]
+}

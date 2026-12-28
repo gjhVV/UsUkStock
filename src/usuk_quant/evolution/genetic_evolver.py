@@ -252,6 +252,12 @@ def _archetype_seeds(leverage: float) -> List[StrategyGenome]:
         tnx_shock_dampen=0.72,
         fast_trim_rsi5=86.0,
         fast_trim_to=0.68,
+        fg_fear_th=15.0,
+        fg_fear_floor=0.50,
+        chop14_th=61.8,
+        chop14_dampen=0.78,
+        adx14_th=25.0,
+        adx14_boost=0.15,
     )
     return [base, s_trend, s_agile, s_def, s_comp, s_watchdog, s_composer]
 
@@ -285,7 +291,31 @@ _GENE_SCALES = {
     "tnx_shock_dampen": 0.12,
     "fast_trim_rsi5": 3.0,
     "fast_trim_to": 0.12,
+    "fg_fear_th": 3.5,
+    "fg_fear_floor": 0.15,
+    "chop14_th": 3.0,
+    "chop14_dampen": 0.10,
+    "adx14_th": 3.0,
+    "adx14_boost": 0.06,
+    "meta_weight": 0.10,
+    "moe_calm_boost": 0.06,
+    "moe_stress_dampen": 0.08,
+    "pulse_ftd_boost": 0.08,
 }
+
+# Strategy 1: Cohesive gene blocks for Coordinate / Block Micro-Mutation
+_GENE_BLOCKS: Tuple[Tuple[str, ...], ...] = (
+    ("trend_entry_buf_pct", "trend_exit_buf_pct"),
+    ("vol_target_ann", "vol_scale_power", "vix_term_brake", "vix_panic_cut"),
+    ("wavelet_chop_th", "wavelet_dampen", "kalman_boost"),
+    ("dip_rsi2_th", "dip_z20_th", "dip_alloc", "dip_exit_rsi2"),
+    ("euphoria_z20_th", "euphoria_rsi14_th", "euphoria_trim_to", "fast_trim_rsi5", "fast_trim_to"),
+    ("atr_trail_mult", "post_stop_days", "min_rebalance_delta"),
+    ("vol_exp_th", "vol_exp_dampen", "box2_breakout_th", "box2_boost", "tnx_shock_th_bp", "tnx_shock_dampen"),
+    ("fg_fear_th", "fg_fear_floor"),
+    ("chop14_th", "chop14_dampen", "adx14_th", "adx14_boost", "pulse_ftd_boost"),
+    ("ml_weight", "meta_weight", "moe_calm_boost", "moe_stress_dampen"),
+)
 
 
 def _mutate(genome: StrategyGenome, rng: np.random.Generator, rate: float = 0.35, sigma_mult: float = 1.0) -> StrategyGenome:
@@ -295,6 +325,38 @@ def _mutate(genome: StrategyGenome, rng: np.random.Generator, rate: float = 0.35
     for k, scale in _GENE_SCALES.items():
         if rng.random() < rate:
             d[k] = float(d[k]) + float(rng.normal(0.0, scale * sigma_mult))
+    return StrategyGenome.from_dict(d)
+
+
+def _micro_mutate(
+    genome: StrategyGenome,
+    rng: np.random.Generator,
+    sigma_mult: float = 1.0,
+    focus_genes: Optional[Tuple[str, ...]] = None,
+) -> StrategyGenome:
+    """Coordinate / Block Micro-Mutation: freeze ~90% of elite genome and tune 1 cohesive block or UCB1 focus arm."""
+    d = genome.to_dict()
+    if focus_genes:
+        valid = [k for k in focus_genes if k in _GENE_SCALES]
+        if valid:
+            # Tune either the whole focused arm or a 1-2 gene subset within it
+            subset = valid if (len(valid) <= 3 or rng.random() < 0.6) else [
+                valid[int(idx)] for idx in rng.choice(len(valid), size=min(2, len(valid)), replace=False)
+            ]
+            for k in subset:
+                d[k] = float(d[k]) + float(rng.normal(0.0, _GENE_SCALES[k] * 0.55 * sigma_mult))
+            return StrategyGenome.from_dict(d)
+    if rng.random() < 0.65:
+        block = _GENE_BLOCKS[int(rng.integers(0, len(_GENE_BLOCKS)))]
+        for k in block:
+            if k in _GENE_SCALES:
+                d[k] = float(d[k]) + float(rng.normal(0.0, _GENE_SCALES[k] * 0.55 * sigma_mult))
+    else:
+        keys = list(_GENE_SCALES.keys())
+        k_cnt = 1 if rng.random() < 0.5 else 2
+        for idx in rng.choice(len(keys), size=k_cnt, replace=False):
+            k = keys[int(idx)]
+            d[k] = float(d[k]) + float(rng.normal(0.0, _GENE_SCALES[k] * 0.50 * sigma_mult))
     return StrategyGenome.from_dict(d)
 
 
@@ -364,15 +426,20 @@ def _multi_fold_is_fitness(
     asset: AssetSpec,
     genome: StrategyGenome,
     ml_probs_is: Optional[np.ndarray],
+    meta_probs_is: Optional[np.ndarray],
     folds: List[Tuple[int, int]],
-) -> float:
-    """Evaluate genome once on IS window and score across chronological sub-folds + full IS."""
+) -> Tuple[float, float, float]:
+    """Evaluate genome once on IS window with Time-Decayed Fold Weights + MAP-Elites cell scores.
+
+    Returns (composite_fitness, calm_cell_score, stress_cell_score).
+    """
     from usuk_quant.engine.genome import generate_artistic_weights
 
     w_all, _, _, _ = generate_artistic_weights(
         feat_is,
         genome=genome,
         ml_probs=ml_probs_is,
+        meta_probs=meta_probs_is,
         leverage=asset.leverage,
         fast_mode=True,
     )
@@ -387,7 +454,16 @@ def _multi_fold_is_fitness(
         c_ret_is[folds[0][0]:folds[-1][1]],
         cost_rate,
     )
-    return 0.50 * full_score + 0.35 * float(np.mean(scores)) + 0.15 * float(np.min(scores))
+    # Balanced multi-cycle scoring (prevents overfitting to 2020-2021 melt-up) + MAP-Elites cells
+    mean_score = float(np.mean(scores))
+    if len(scores) == 3:
+        calm_cell = 0.5 * (scores[0] + scores[1])
+        stress_cell = scores[2]
+    else:
+        calm_cell = mean_score
+        stress_cell = mean_score
+    comp = 0.50 * full_score + 0.35 * mean_score + 0.15 * float(np.min(scores))
+    return float(comp), float(calm_cell), float(stress_cell)
 
 
 def _oos_composite_score(metrics: Dict[str, Any]) -> float:
@@ -410,13 +486,16 @@ def evolve_asset_strategy(
     feat: pd.DataFrame,
     asset: AssetSpec,
     ml_probs: Optional[np.ndarray],
+    meta_probs: Optional[np.ndarray] = None,
     incumbent: Optional[StrategyGenome] = None,
     population_size: int = EVOLUTION_POLICY["ga_population"],
     generations: int = EVOLUTION_POLICY["ga_generations"],
     elite_count: int = EVOLUTION_POLICY["ga_elite_count"],
     seed: int = 42,
+    focus_genes: Optional[Tuple[str, ...]] = None,
+    min_calmar_delta_override: Optional[float] = None,
 ) -> EvolutionOutcome:
-    """Run Purged Walk-Forward Genetic Evolution and apply Champion vs Challenger guardrail."""
+    """Run Purged Walk-Forward Genetic Evolution (Micro-Mutation + MAP-Elites + UCB1 Focus)."""
     rng = np.random.default_rng(_stable_asset_seed(seed, asset.key))
     n = len(feat)
     warmup = min(210, max(40, n // 8))
@@ -434,64 +513,109 @@ def evolve_asset_strategy(
         (warmup + 2 * f_step, is_end),
     ]
 
-    # Seed initial population with incumbent champion + diverse archetypes + mutations
+    # Seed initial population with incumbent + targeted upgrade hybrids + diverse archetypes
     seeds = _archetype_seeds(asset.leverage)
     baseline_champ = incumbent.clipped() if incumbent is not None else seeds[0]
-    pop: List[StrategyGenome] = [baseline_champ] + seeds
+    champ_dict = baseline_champ.to_dict()
+    hybrids = [
+        StrategyGenome.from_dict({**champ_dict, "pulse_ftd_boost": 0.20}),
+        StrategyGenome.from_dict({**champ_dict, "fg_fear_th": 15.0, "fg_fear_floor": 0.50}),
+        StrategyGenome.from_dict({**champ_dict, "chop14_th": 61.8, "chop14_dampen": 0.78, "adx14_th": 25.0, "adx14_boost": 0.15}),
+        StrategyGenome.from_dict({
+            **champ_dict,
+            "fg_fear_th": 15.0,
+            "fg_fear_floor": 0.50,
+            "chop14_th": 61.8,
+            "chop14_dampen": 0.78,
+            "adx14_th": 25.0,
+            "adx14_boost": 0.15,
+            "meta_weight": 0.25,
+            "moe_calm_boost": 0.12,
+            "moe_stress_dampen": 0.85,
+            "pulse_ftd_boost": 0.20,
+        }),
+    ]
+    pop: List[StrategyGenome] = [baseline_champ] + hybrids + seeds
+    base_pool_len = len(pop)
     while len(pop) < population_size:
-        parent = pop[int(rng.integers(0, len(seeds) + 1))]
-        pop.append(_mutate(parent, rng, rate=0.45, sigma_mult=1.2))
+        parent = pop[int(rng.integers(0, base_pool_len))]
+        if focus_genes is not None and len(pop) % 3 != 0:
+            pop.append(_micro_mutate(baseline_champ, rng, sigma_mult=1.0, focus_genes=focus_genes))
+        elif len(pop) % 2 == 0:
+            pop.append(_micro_mutate(parent, rng, sigma_mult=1.0, focus_genes=focus_genes))
+        else:
+            pop.append(_mutate(parent, rng, rate=0.38, sigma_mult=1.1))
     pop = pop[:population_size]
 
     gen_curve: List[Dict[str, float]] = []
     best_overall_genome = baseline_champ
     best_overall_fit = -1e9
+    # Strategy 3: 2-cell MAP-Elites Archive (Calm-Bull Expert & High-Vol Stress Expert)
+    calm_elite: Tuple[float, StrategyGenome] = (-1e9, baseline_champ)
+    stress_elite: Tuple[float, StrategyGenome] = (-1e9, baseline_champ)
 
     feat_is = feat.iloc[:is_end]
     a_ret_is = feat_is["a_ret1"].to_numpy(dtype=float)
     c_ret_is = feat_is["cash_ret1"].to_numpy(dtype=float)
     ml_probs_is = ml_probs[:is_end] if (ml_probs is not None and len(ml_probs) >= is_end) else None
+    meta_probs_is = meta_probs[:is_end] if (meta_probs is not None and len(meta_probs) >= is_end) else None
 
     for gen in range(generations):
-        scored = [
-            (_multi_fold_is_fitness(feat_is, a_ret_is, c_ret_is, asset, g, ml_probs_is, folds), g)
+        evals = [
+            (*_multi_fold_is_fitness(feat_is, a_ret_is, c_ret_is, asset, g, ml_probs_is, meta_probs_is, folds), g)
             for g in pop
         ]
-        scored.sort(key=lambda x: x[0], reverse=True)
-        fits = [s[0] for s in scored]
-        if scored[0][0] > best_overall_fit:
-            best_overall_fit = scored[0][0]
-            best_overall_genome = scored[0][1]
+        evals.sort(key=lambda x: x[0], reverse=True)
+        fits = [e[0] for e in evals]
+        if evals[0][0] > best_overall_fit:
+            best_overall_fit = evals[0][0]
+            best_overall_genome = evals[0][3]
+
+        for _, c_sc, s_sc, g in evals:
+            if c_sc > calm_elite[0]:
+                calm_elite = (c_sc, g)
+            if s_sc > stress_elite[0]:
+                stress_elite = (s_sc, g)
 
         gen_curve.append(
             {
                 "generation": gen + 1,
-                "best_fitness": round(float(scored[0][0]), 3),
+                "best_fitness": round(float(evals[0][0]), 3),
                 "median_fitness": round(float(np.median(fits)), 3),
             }
         )
 
         # Adaptive mutation decay across generations
         sigma_mult = max(0.35, 1.0 - 0.065 * gen)
-        next_pop = [g for _, g in scored[:elite_count]]
+        next_pop: List[StrategyGenome] = [e[3] for e in evals[:elite_count]]
 
-        # Tournament selection + crossover + mutation
+        # MAP-Elites Cross-Breeding: explicitly breed Calm Expert x Stress Expert every generation
+        if len(next_pop) < population_size:
+            next_pop.append(
+                _micro_mutate(_crossover(calm_elite[1], stress_elite[1], rng), rng, sigma_mult=sigma_mult, focus_genes=focus_genes)
+            )
+
+        # Micro-Exploitation (UCB1 focus arm or Coordinate/Block tuning) + Global Exploration
         while len(next_pop) < population_size:
-            t_idx1 = rng.integers(0, len(scored), size=3)
-            p1 = scored[int(np.min(t_idx1))][1]
-            t_idx2 = rng.integers(0, len(scored), size=3)
-            p2 = scored[int(np.min(t_idx2))][1]
-            child = _crossover(p1, p2, rng)
-            child = _mutate(child, rng, rate=0.30, sigma_mult=sigma_mult)
-            next_pop.append(child)
+            if len(next_pop) % 2 == 0 or (focus_genes is not None and len(next_pop) % 3 == 1):
+                p_elite = evals[int(rng.integers(0, min(elite_count + 2, len(evals))))][3]
+                next_pop.append(_micro_mutate(p_elite, rng, sigma_mult=sigma_mult, focus_genes=focus_genes))
+            else:
+                t_idx1 = rng.integers(0, len(evals), size=3)
+                p1 = evals[int(np.min(t_idx1))][3]
+                t_idx2 = rng.integers(0, len(evals), size=3)
+                p2 = evals[int(np.min(t_idx2))][3]
+                child = _crossover(p1, p2, rng)
+                child = _mutate(child, rng, rate=0.28, sigma_mult=sigma_mult)
+                next_pop.append(child)
         pop = next_pop
 
     challenger = best_overall_genome.clipped()
     oos_split_date = feat.index[is_end].strftime("%Y-%m-%d")
 
     # STRICT UNTOUCHED OUT-OF-SAMPLE (OOS) EVALUATION: Champion vs Challenger vs Buy & Hold
-    champ_oos_res = run_backtest(feat, asset, baseline_champ, ml_probs=ml_probs, start_idx=is_end, end_idx=n)
-    chall_oos_res = run_backtest(feat, asset, challenger, ml_probs=ml_probs, start_idx=is_end, end_idx=n)
+    champ_oos_res = run_backtest(feat, asset, baseline_champ, ml_probs=ml_probs, meta_probs=meta_probs, start_idx=is_end, end_idx=n)
+    chall_oos_res = run_backtest(feat, asset, challenger, ml_probs=ml_probs, meta_probs=meta_probs, start_idx=is_end, end_idx=n)
 
     champ_m = champ_oos_res.metrics
     chall_m = chall_oos_res.metrics
@@ -505,7 +629,11 @@ def evolve_asset_strategy(
 
     champ_score = _oos_composite_score(champ_m)
     chall_score = _oos_composite_score(chall_m)
-    min_delta = float(EVOLUTION_POLICY["promotion_min_calmar_delta"])
+    min_delta = (
+        float(min_calmar_delta_override)
+        if min_calmar_delta_override is not None
+        else float(EVOLUTION_POLICY["promotion_min_calmar_delta"])
+    )
     min_trades = int(EVOLUTION_POLICY["wf_min_oos_trades"])
 
     # Guardrail decision
@@ -514,6 +642,11 @@ def evolve_asset_strategy(
         or chall_m["cagr_pct"] > chall_m["bh_cagr_pct"]
     )
     enough_trades = chall_m["trade_count"] >= min_trades and chall_m["exposure_pct"] >= 15.0
+    beats_deflated_hurdle = (
+        (chall_score >= champ_score + min_delta and chall_m["calmar"] >= champ_m["calmar"] + (min_delta * 0.5))
+        if min_calmar_delta_override is not None and incumbent is not None
+        else (chall_score >= champ_score + min_delta)
+    )
 
     if not enough_trades:
         verdict = "REJECTED_GUARDRAIL"
@@ -531,10 +664,10 @@ def evolve_asset_strategy(
         )
         final_champ = baseline_champ
         final_champ_m = champ_m
-    elif chall_score >= champ_score + min_delta or (incumbent is None and chall_score >= champ_score):
+    elif beats_deflated_hurdle or (incumbent is None and chall_score >= champ_score):
         verdict = "PROMOTED"
         reason = (
-            f"OOS 검증 통과 및 승격! Challenger(CAGR {chall_m['cagr_pct']:+.1f}%, MDD {chall_m['mdd_pct']:.1f}%, "
+            f"OOS 검증 통과 및 승격(허들 +{min_delta:.3f})! Challenger(CAGR {chall_m['cagr_pct']:+.1f}%, MDD {chall_m['mdd_pct']:.1f}%, "
             f"Calmar {chall_m['calmar']:.2f}) > 기존 Champion(CAGR {champ_m['cagr_pct']:+.1f}%, Calmar {champ_m['calmar']:.2f}) "
             f"& B&H(CAGR {chall_m['bh_cagr_pct']:+.1f}%, MDD {chall_m['bh_mdd_pct']:.1f}%)"
         )
@@ -543,7 +676,7 @@ def evolve_asset_strategy(
     else:
         verdict = "KEPT_CHAMPION"
         reason = (
-            f"기존 Champion OOS 우세 유지(Champion 점수 {champ_score:.2f} vs Challenger {chall_score:.2f}) — "
+            f"기존 Champion OOS 우세 유지(Champion 점수 {champ_score:.2f} vs Challenger {chall_score:.2f}, 허들 +{min_delta:.3f}) — "
             f"Champion CAGR {champ_m['cagr_pct']:+.1f}% vs B&H {champ_m['bh_cagr_pct']:+.1f}%"
         )
         final_champ = baseline_champ

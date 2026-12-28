@@ -65,6 +65,16 @@ class StrategyGenome:
     tnx_shock_dampen: float = 1.00     # Exposure multiplier during bond-yield shock (0.55..1.00)
     fast_trim_rsi5: float = 90.0       # Composer-style ultra-short RSI(5) overheat threshold (82..96)
     fast_trim_to: float = 1.00         # Partial profit lock cap on fast RSI(5) overheat (0.55..1.00)
+    fg_fear_th: float = 15.0           # Causal Fear & Greed extreme-fear threshold (8..25)
+    fg_fear_floor: float = 0.00        # Minimum rebound weight when extreme fear + RSI2<=15 + VIX off-peak (0.0..0.65)
+    chop14_th: float = 61.8            # TradingView Choppiness Index (14D) sideways threshold (55..70)
+    chop14_dampen: float = 1.00        # Exposure multiplier in high-CHOP sideways chop (0.55..1.00)
+    adx14_th: float = 25.0             # TradingView ADX(14) strong-trend threshold (18..35)
+    adx14_boost: float = 0.00          # Bonus exposure when ADX>=th & DI+ > DI- (0.00..0.25)
+    meta_weight: float = 0.00          # Meta-Labeling bet-sizing strength (0.00..0.50; 0=neutral)
+    moe_calm_boost: float = 0.00       # 2-Expert MoE Expert-A calm-bull compounding boost (0.00..0.25)
+    moe_stress_dampen: float = 1.00    # 2-Expert MoE Expert-B volatile/transition haircut (0.60..1.00)
+    pulse_ftd_boost: float = 0.00      # Dual-Index Market Pulse Follow-Through Day bull acceleration (0.00..0.30)
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -107,6 +117,16 @@ class StrategyGenome:
             tnx_shock_dampen=float(np.clip(self.tnx_shock_dampen, 0.55, 1.00)),
             fast_trim_rsi5=float(np.clip(self.fast_trim_rsi5, 82.0, 96.0)),
             fast_trim_to=float(np.clip(self.fast_trim_to, 0.55, 1.00)),
+            fg_fear_th=float(np.clip(self.fg_fear_th, 8.0, 25.0)),
+            fg_fear_floor=float(np.clip(self.fg_fear_floor, 0.0, 0.65)),
+            chop14_th=float(np.clip(self.chop14_th, 55.0, 70.0)),
+            chop14_dampen=float(np.clip(self.chop14_dampen, 0.55, 1.00)),
+            adx14_th=float(np.clip(self.adx14_th, 18.0, 35.0)),
+            adx14_boost=float(np.clip(self.adx14_boost, 0.0, 0.25)),
+            meta_weight=float(np.clip(self.meta_weight, 0.0, 0.50)),
+            moe_calm_boost=float(np.clip(self.moe_calm_boost, 0.0, 0.25)),
+            moe_stress_dampen=float(np.clip(self.moe_stress_dampen, 0.60, 1.00)),
+            pulse_ftd_boost=float(np.clip(self.pulse_ftd_boost, 0.0, 0.30)),
         )
 
 
@@ -214,6 +234,7 @@ def generate_artistic_weights(
     feat: pd.DataFrame,
     genome: StrategyGenome,
     ml_probs: Optional[np.ndarray] = None,
+    meta_probs: Optional[np.ndarray] = None,
     leverage: float = 3.0,
     stoploss_guard_lookback: int = 18,
     stoploss_guard_max_stops: int = 2,
@@ -252,11 +273,19 @@ def generate_artistic_weights(
     box2_pos = feat["u_box2_pos_pct"].to_numpy(dtype=float) if "u_box2_pos_pct" in feat.columns else np.full(n, 50.0, dtype=float)
     macd_hist = feat["u_macd_hist_pct"].to_numpy(dtype=float) if "u_macd_hist_pct" in feat.columns else np.zeros(n, dtype=float)
     tnx_chg20 = feat["tnx_chg20_bp"].to_numpy(dtype=float) if "tnx_chg20_bp" in feat.columns else np.zeros(n, dtype=float)
+    fg_arr = feat["fear_greed_score"].to_numpy(dtype=float) if "fear_greed_score" in feat.columns else np.full(n, 50.0, dtype=float)
+    chop14_arr = feat["u_chop14"].to_numpy(dtype=float) if "u_chop14" in feat.columns else np.full(n, 50.0, dtype=float)
+    adx14_arr = feat["u_adx14"].to_numpy(dtype=float) if "u_adx14" in feat.columns else np.full(n, 20.0, dtype=float)
+    pdi14_arr = feat["u_pdi14"].to_numpy(dtype=float) if "u_pdi14" in feat.columns else np.zeros(n, dtype=float)
+    mdi14_arr = feat["u_mdi14"].to_numpy(dtype=float) if "u_mdi14" in feat.columns else np.zeros(n, dtype=float)
+    ftd_arr = feat["pulse_ftd_recent"].to_numpy(dtype=float) if "pulse_ftd_recent" in feat.columns else np.zeros(n, dtype=float)
     a_close = feat["a_close"].to_numpy(dtype=float)
     a_atr20 = feat["a_atr20_pct"].to_numpy(dtype=float)
 
     has_ml = ml_probs is not None and len(ml_probs) == n
     probs = np.asarray(ml_probs, dtype=float) if has_ml else None
+    has_meta = meta_probs is not None and len(meta_probs) == n
+    m_probs = np.asarray(meta_probs, dtype=float) if has_meta else None
 
     in_bull_trend = False
     dip_mode = False
@@ -296,6 +325,16 @@ def generate_artistic_weights(
     tnx_damp = g.tnx_shock_dampen
     f_rsi5 = g.fast_trim_rsi5
     f_trim = g.fast_trim_to
+    fg_th = g.fg_fear_th
+    fg_floor = g.fg_fear_floor
+    chop_th = g.chop14_th
+    chop_damp = g.chop14_dampen
+    adx_th = g.adx14_th
+    adx_boost = g.adx14_boost
+    meta_w = g.meta_weight
+    moe_calm = g.moe_calm_boost
+    moe_stress = g.moe_stress_dampen
+    ftd_boost = g.pulse_ftd_boost
 
     for i in range(n):
         c = a_close[i]
@@ -309,6 +348,11 @@ def generate_artistic_weights(
         voff = vix_off_peak[i]
         wr = wav[i]
         ks = kal_slope[i]
+        fg_sc = fg_arr[i]
+        ch14 = chop14_arr[i]
+        adx14 = adx14_arr[i]
+        pdi14 = pdi14_arr[i]
+        mdi14 = mdi14_arr[i]
         sm = sqz_mom[i]
         r2 = rsi2[i]
         r5 = rsi5[i]
@@ -320,6 +364,7 @@ def generate_artistic_weights(
         tx = tnx_chg20[i]
         atr_p = a_atr20[i]
         mp = probs[i] if (has_ml and probs is not None) else 0.5
+        mtp = m_probs[i] if (has_meta and m_probs is not None) else 0.5
 
         # 1. Hysteresis Macro Trend state
         if not in_bull_trend:
@@ -422,6 +467,14 @@ def generate_artistic_weights(
                         tag = "CHOP_DAMPEN"
                     reason_parts.append(f"웨이블릿 노이즈({wr:.2f}) 감속")
 
+            # TradingView Choppiness Index (14D) sideways drag shield
+            if target_w > 0.0 and chop_damp < 0.999 and ch14 >= chop_th:
+                target_w *= chop_damp
+                if not fast_mode:
+                    if tag == "TREND_HOLD":
+                        tag = "CHOP_DAMPEN"
+                    reason_parts.append(f"횡보장 CHOP14({ch14:.1f}) 감속")
+
             # Short-term realized vol expansion brake (vol10 / vol60 spike -> pre-emptive drag shield)
             if target_w > 0.0 and vexp_damp < 0.999 and vr >= vexp_th:
                 target_w *= vexp_damp
@@ -453,6 +506,22 @@ def generate_artistic_weights(
                 if not fast_mode:
                     reason_parts.append(f"와치독 Box2({b2:.0f}%)·MACD 돌파가속")
 
+            # TradingView ADX(14) + DI+ strong-trend compounding boost
+            if target_w > 0.0 and adx_boost > 0.001 and adx14 >= adx_th and pdi14 > mdi14:
+                target_w += adx_boost
+                if target_w > 1.0:
+                    target_w = 1.0
+                if not fast_mode:
+                    reason_parts.append(f"강추세 ADX14({adx14:.0f})·DI+ 가속")
+
+            # Dual-Index Market Pulse Follow-Through Day (FTD) institutional recovery boost
+            if target_w > 0.0 and ftd_boost > 0.001 and ftd_arr[i] >= 1.0:
+                target_w += ftd_boost
+                if target_w > 1.0:
+                    target_w = 1.0
+                if not fast_mode:
+                    reason_parts.append("팔로스루(FTD) 기관복귀 가속")
+
             if has_ml and ml_w > 0.0 and target_w > 0.0:
                 ml_tilt = (mp - 0.50) * 2.0 * ml_w
                 target_w += ml_tilt
@@ -465,6 +534,36 @@ def generate_artistic_weights(
                         reason_parts.append(f"AI안전국면({mp*100:.0f}%) 상향")
                     elif ml_tilt <= -0.04:
                         reason_parts.append(f"AI위험경보({mp*100:.0f}%) 방어축소")
+
+            # Strategy 3: 2-Expert Mixture-of-Experts (Expert A: Calm Bull Compounder vs Expert B: Stress Defender)
+            if target_w > 0.0 and (moe_calm > 0.001 or moe_stress < 0.999):
+                g_calm = (mp - 0.45) / 0.25
+                if g_calm < 0.0:
+                    g_calm = 0.0
+                elif g_calm > 1.0:
+                    g_calm = 1.0
+                if moe_calm > 0.001 and v20 <= vol_target and vt < 0.98 and ch14 < 56.0:
+                    target_w = min(1.0, target_w + moe_calm * g_calm)
+                    if not fast_mode and moe_calm * g_calm >= 0.03:
+                        reason_parts.append("MoE 강세전문가 가속")
+                elif moe_stress < 0.999 and (v20 > vol_target or ch14 >= 58.0 or vt >= 0.99):
+                    stress_mult = 1.0 - (1.0 - moe_stress) * (1.0 - g_calm)
+                    target_w *= stress_mult
+                    if not fast_mode and stress_mult <= 0.94:
+                        reason_parts.append("MoE 방어전문가 감속")
+
+            # Strategy 2: López de Prado Meta-Labeling dynamic bet-sizing
+            if has_meta and meta_w > 0.001 and target_w > 0.0:
+                meta_mult = 1.0 + (mtp - 0.50) * 2.0 * meta_w
+                if meta_mult < 0.40:
+                    meta_mult = 0.40
+                elif meta_mult > 1.15:
+                    meta_mult = 1.15
+                target_w *= meta_mult
+                if target_w > 1.0:
+                    target_w = 1.0
+                if not fast_mode and abs(meta_mult - 1.0) >= 0.05:
+                    reason_parts.append(f"Meta-Label({mtp*100:.0f}%) 베팅조절")
 
             if target_w > euph_trim and zv >= euph_z and r14 >= euph_r14:
                 target_w = euph_trim
@@ -521,6 +620,13 @@ def generate_artistic_weights(
                 if not fast_mode:
                     tag = "BEAR_DEFENSE_CASH"
                     reason_txt = f"하락추세 현금방어 (SMA{g.sma_anchor} {d_anc:+.1f}%, VIX={vx:.1f})"
+
+        # Extreme Fear + Oversold + VIX Peak-Out Rebound Boost (C_FEAR_BOOST)
+        if fg_floor > 0.05 and target_w < fg_floor and fg_sc <= fg_th and r2 <= 15.0 and voff <= -1.5:
+            target_w = fg_floor
+            if not fast_mode:
+                tag = "FEAR_SNIPER_BUY"
+                reason_txt = f"극단공포 반등포착 (F&G={fg_sc:.1f}≤{fg_th:.0f}, RSI2={r2:.1f}, VIX고점대비 {voff:+.1f}%)"
 
         # 6. Anti-churn rebalance band
         prev_w = cur_w

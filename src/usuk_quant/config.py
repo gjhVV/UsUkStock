@@ -138,6 +138,11 @@ BENCHMARK_TICKERS: Tuple[str, ...] = (
     "^VIX3M",
     "^TNX",
     "BIL",   # 1-3M US T-Bill ETF (safe cash parking yield when Risk-Off)
+    "HYG",   # High-Yield Corporate Bond ETF (credit risk appetite)
+    "IEF",   # 7-10Y US Treasury ETF (credit spread benchmark)
+    "TLT",   # 20+Y US Treasury ETF (safe-haven demand benchmark)
+    "SQQQ",  # 3x Inverse Nasdaq-100 ETF (separate crash-switch inverse hedge lane)
+    "GLD",   # SPDR Gold Shares (uncorrelated macro safe-haven diversifier)
 )
 
 # Historical stress-test windows for transparent regime analysis

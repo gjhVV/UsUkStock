@@ -16,8 +16,10 @@ import sklearn
 from usuk_quant.config import DATA_DIR, EVOLUTION_POLICY, ROOT_DIR, TARGET_ASSETS, AssetSpec
 from usuk_quant.data.fetcher import fetch_all_market_data
 from usuk_quant.data.synthetic import build_all_extended_datasets
-from usuk_quant.engine.backtester import BacktestResult, run_backtest
+from usuk_quant.engine.backtester import BacktestResult, compute_trigger_quality_audit, run_backtest
+from usuk_quant.engine.committee import build_committee_brief
 from usuk_quant.engine.genome import StrategyGenome, default_genome_for_leverage
+from usuk_quant.engine.inverse_lane import run_separate_inverse_lane
 from usuk_quant.engine.portfolio import build_multi_asset_portfolio
 from usuk_quant.evolution.genetic_evolver import (
     CHAMPIONS_PATH,
@@ -33,12 +35,21 @@ from usuk_quant.evolution.ledger import (
     record_evolution_run,
     source_revision,
 )
-from usuk_quant.evolution.ml_predictor import WalkForwardMLReport, run_purged_walk_forward_ml
 from usuk_quant.indicators.quant_signals import (
     build_asset_feature_frame,
     compute_macro_indicators,
     compute_underlying_indicators,
 )
+from usuk_quant.evolution.live_tracker import evaluate_forward_live_track_record
+from usuk_quant.evolution.ml_predictor import (
+    MetaLabelReport,
+    WalkForwardMLReport,
+    run_purged_walk_forward_meta_ml,
+    run_purged_walk_forward_ml,
+)
+from usuk_quant.evolution.research_memory import load_research_memory, summarize_research_memory
+from usuk_quant.indicators.market_pulse import PULSE_LABELS
+from usuk_quant.scheduler.market_clock import get_market_clock_status
 
 DASHBOARD_SNAPSHOT_PATH = DATA_DIR / "dashboard_snapshot.json"
 
@@ -47,6 +58,8 @@ def _korean_action_badge(tag: str, weight_pct: float, prev_weight_pct: float) ->
     """Return (Korean UI Badge, severity class)."""
     if tag == "DIP_SNIPER_BUY":
         return "🎯 스나이퍼 저점매수", "buy"
+    if tag == "FEAR_SNIPER_BUY":
+        return "😱 극단공포 반등매수", "buy"
     if tag == "DIP_SNIPER_HOLD":
         return "🎯 스나이퍼 반등보유", "buy"
     if tag == "EARLY_REVERSAL_BUY":
@@ -100,11 +113,13 @@ def _serialize_backtest(
             }
         )
 
+    end_date = res.equity_curve.index[-1].strftime("%Y-%m-%d") if n > 0 else ""
     return {
         "start_date": res.equity_curve.index[0].strftime("%Y-%m-%d") if n > 0 else "",
-        "end_date": res.equity_curve.index[-1].strftime("%Y-%m-%d") if n > 0 else "",
+        "end_date": end_date,
         "metrics": res.metrics,
         "stress_breakdown": res.stress_breakdown,
+        "trigger_audit": compute_trigger_quality_audit(res.trades, as_of_date=end_date or None),
         "trades": res.trades[-120:][::-1],  # Most recent first for UI table
         "markers": markers[-160:],
         "series": {
@@ -173,6 +188,7 @@ def _build_live_signal(
             "vol_scale_power": genome.vol_scale_power,
             "scope": "trend_volatility_core_proxy_only",
         },
+        "committee": build_committee_brief(asset, last, w_now, ml_report.latest_prob_pct),
         "indicators": {
             "u_dist_sma200_pct": round(float(last["u_dist_sma200_pct"]), 2),
             "u_dist_sma150_pct": round(float(last["u_dist_sma150_pct"]), 2),
@@ -191,6 +207,33 @@ def _build_live_signal(
             "a_atr20_pct": round(float(last["a_atr20_pct"]), 2),
             "tnx_level": round(float(last["tnx_level"]), 2),
         },
+    }
+
+
+def detect_regime_drift(
+    feat: pd.DataFrame,
+    oos_brier: float,
+    base_generations: int = EVOLUTION_POLICY["ga_generations"],
+) -> Dict[str, Any]:
+    """Strategy 4: Detect volatility/term-structure regime shift or ML Brier drift."""
+    last = feat.iloc[-1]
+    vol_ratio = float(last.get("u_vol_ratio_10_60", 1.0))
+    vix_term = float(last.get("vix_term_ratio", 0.95))
+    reasons: List[str] = []
+    if vol_ratio >= 1.55:
+        reasons.append(f"단기변동성 팽창({vol_ratio:.2f}x)")
+    if vix_term >= 1.03:
+        reasons.append(f"VIX 백워데이션({vix_term:.2f})")
+    if oos_brier >= 0.242:
+        reasons.append(f"ML Brier 드리프트({oos_brier:.3f})")
+
+    drift_alert = len(reasons) > 0
+    adaptive_gens = min(16, int(base_generations) + 4) if drift_alert else int(base_generations)
+    return {
+        "drift_alert": drift_alert,
+        "status": "DRIFT_ALERT" if drift_alert else "NORMAL",
+        "reasons": reasons,
+        "adaptive_generations": adaptive_gens,
     }
 
 
@@ -215,6 +258,8 @@ def run_full_pipeline(
     registry = load_champions(champions_path)
     features_by_key: Dict[str, pd.DataFrame] = {}
     ml_by_key: Dict[str, WalkForwardMLReport] = {}
+    meta_by_key: Dict[str, MetaLabelReport] = {}
+    drift_by_key: Dict[str, Dict[str, Any]] = {}
     outcomes_by_key: Dict[str, EvolutionOutcome] = {}
     extended_results: Dict[str, BacktestResult] = {}
     actual_results: Dict[str, BacktestResult] = {}
@@ -233,10 +278,18 @@ def run_full_pipeline(
         )
         features_by_key[asset.key] = feat
 
-        # 1. Purged Walk-Forward Calibrated 3-Model ML Ensemble
+        # 1. Purged Walk-Forward Calibrated 3-Model ML Ensemble (24 features) + Meta-Labeler
         ml_report = run_purged_walk_forward_ml(feat, leverage=asset.leverage)
         ml_by_key[asset.key] = ml_report
         ml_probs = ml_report.probs if ml_report.model_status == "ACTIVE" else None
+
+        meta_report = run_purged_walk_forward_meta_ml(feat, leverage=asset.leverage)
+        meta_by_key[asset.key] = meta_report
+        meta_probs = meta_report.probs if meta_report.model_status == "ACTIVE" else None
+
+        drift_info = detect_regime_drift(feat, oos_brier=ml_report.oos_brier, base_generations=generations)
+        drift_by_key[asset.key] = drift_info
+        eff_gens = drift_info["adaptive_generations"]
 
         # 2. Load incumbent Champion genome (if any)
         inc_entry = registry.get(asset.key)
@@ -248,9 +301,10 @@ def run_full_pipeline(
                 feat=feat,
                 asset=asset,
                 ml_probs=ml_probs,
+                meta_probs=meta_probs,
                 incumbent=incumbent,
                 population_size=population_size,
-                generations=generations,
+                generations=eff_gens,
                 seed=seed,
             )
             outcomes_by_key[asset.key] = outcome
@@ -262,7 +316,7 @@ def run_full_pipeline(
             warmup = min(210, max(40, n // 8))
             oos_start = max(warmup + 250, n - max(120, int(round((n - warmup) * EVOLUTION_POLICY["wf_oos_ratio"]))))
             oos_start = min(oos_start, n - 60)
-            oos_res = run_backtest(feat, asset, active_genome, ml_probs=ml_probs, start_idx=oos_start, end_idx=n)
+            oos_res = run_backtest(feat, asset, active_genome, ml_probs=ml_probs, meta_probs=meta_probs, start_idx=oos_start, end_idx=n)
             m = oos_res.metrics
             saved_curve = (inc_entry or {}).get("generation_curve") or []
             outcome = EvolutionOutcome(
@@ -293,6 +347,7 @@ def run_full_pipeline(
             asset=asset,
             genome=active_genome,
             ml_probs=ml_probs,
+            meta_probs=meta_probs,
             start_idx=warmup_idx,
             end_idx=len(feat),
             use_cash_yield=True,
@@ -309,6 +364,7 @@ def run_full_pipeline(
             asset=asset,
             genome=active_genome,
             ml_probs=ml_probs,
+            meta_probs=meta_probs,
             start_idx=actual_start_idx,
             end_idx=len(feat),
             use_cash_yield=True,
@@ -320,13 +376,14 @@ def run_full_pipeline(
         live_sig = _build_live_signal(asset, feat, ext_res, ml_report, active_genome)
         today_signals.append(live_sig)
 
+        ml_summary = {**ml_report.to_summary_dict(), **meta_report.to_summary_dict(), "drift": drift_info}
         assets_payload[asset.key] = {
             "spec": asset.to_dict(),
             "synthetic_calibration": calib_map[asset.key].to_dict(),
             "live_signal": live_sig,
             "actual_backtest": _serialize_backtest(act_res, feat.iloc[actual_start_idx:]),
             "extended_backtest": _serialize_backtest(ext_res, feat.iloc[warmup_idx:]),
-            "ml_report": ml_report.to_summary_dict(),
+            "ml_report": ml_summary,
             "evolution": outcome.to_dict(),
         }
 
@@ -339,6 +396,7 @@ def run_full_pipeline(
     us_assets = [a for a in TARGET_ASSETS if a.market == "US"]
     uk_assets = [a for a in TARGET_ASSETS if a.market == "UK"]
     cash_df = raw_data["BIL"]
+    gold_df = raw_data.get("GLD")
 
     portfolios = {
         "master_us_uk": build_multi_asset_portfolio(
@@ -348,6 +406,16 @@ def run_full_pipeline(
             results_by_key=extended_results,
             features_by_key=features_by_key,
             cash_df=cash_df,
+        ),
+        "all_weather_macro": build_multi_asset_portfolio(
+            name="🌍 올웨더 매크로 분산 (US+UK 75% + 금 추세 GLD/BIL 25%)",
+            description="비상관 매크로 분산(H-2026-09): 코어 레버리지 최대 75% + 잔여/위험회피 자금을 금 추세(GLD>SMA100 & ROC20>0) 또는 초단기국채(BIL)로 동적 방어",
+            asset_specs=TARGET_ASSETS,
+            results_by_key=extended_results,
+            features_by_key=features_by_key,
+            cash_df=cash_df,
+            gold_df=gold_df,
+            core_equity_cap=0.75,
         ),
         "us_core": build_multi_asset_portfolio(
             name="미국장 핵심 3x 포트폴리오 (TQQQ + SOXL)",
@@ -380,6 +448,32 @@ def run_full_pipeline(
     last_qqq = raw_data["QQQ"].iloc[-1]
     last_soxx = raw_data["SOXX"].iloc[-1]
     market_date = max(s["date"] for s in today_signals)
+
+    pulse_dual_int = int(round(float(last_mac.get("pulse_dual_state", 0.0))))
+    pulse_label = PULSE_LABELS.get(pulse_dual_int, "UPTREND")
+
+    # Separate Crisis-Only Inverse Hedge Lane (SQQQ, isolated from core long ledger)
+    inverse_lane = run_separate_inverse_lane(raw_data, macro_df)
+
+    # Cross-Asset Deterministic Trigger Quality Operations Report (all 5 assets)
+    all_ext_trades: List[Dict[str, Any]] = []
+    for res in extended_results.values():
+        all_ext_trades.extend(res.trades)
+    cross_audit = compute_trigger_quality_audit(all_ext_trades, as_of_date=market_date)
+    ops_report = {
+        "as_of": market_date,
+        "total_closed_trades": cross_audit["total_closed"],
+        "top_trusted_trigger": cross_audit["top_trusted_trigger"],
+        "entry_triggers": cross_audit["entry_triggers"],
+        "exit_triggers": cross_audit["exit_triggers"],
+        "watch_triggers": [r for r in cross_audit["entry_triggers"] if r.get("trust_tier") == "WATCH"],
+        "integrations": {
+            "stance_protocol": "stance/1",
+            "stance_url": "https://analysis.stocksimulation.kr/?tab=stance",
+            "stance_symbols": ["TQQQ", "SOXL"],
+            "telegram_brief_ready": True,
+        },
+    }
 
     ledger_rows = record_daily_signals(today_signals)
     asset_audit: Dict[str, Dict[str, Any]] = {}
@@ -434,6 +528,7 @@ def run_full_pipeline(
             "scikit_learn": sklearn.__version__,
         },
     }
+    forward_live = evaluate_forward_live_track_record(raw_data)
     evo_summary = {
         "market_date": market_date,
         "mode": "EVOLVE" if evolve else "DAILY_SIGNAL",
@@ -454,6 +549,19 @@ def run_full_pipeline(
     evo_summary["experiment_fingerprint"] = fingerprint_json(evo_summary)
     evo_history = record_evolution_run(evo_summary)
 
+    # MarketClock Mutex & 24/7 Off-Hours UCB1 Research Lab telemetry
+    clock_status = get_market_clock_status()
+    research_rows = load_research_memory()
+    research_lab = {
+        "market_clock": clock_status.to_dict(),
+        "schedule": {
+            "weekday_offhours_utc": "00:30, 04:30 UTC (평일 장외 · 09:30, 13:30 KST)",
+            "weekend_marathon_utc": "토·일 4시간마다 자동 연구 (48시간 12세션)",
+            "live_market_lock": "영국 LSE(07:45~16:40 London) & 미국(09:15~16:15 NY) 장중 연구 100% 정지",
+        },
+        **summarize_research_memory(research_rows, [a.key for a in TARGET_ASSETS]),
+    }
+
     snapshot = {
         "schema_version": "1.0.0",
         "meta": {
@@ -461,11 +569,25 @@ def run_full_pipeline(
             "market_date": market_date,
             "evolution_mode": "EVOLVE" if evolve else "DAILY_SIGNAL",
             "asset_order": [a.key for a in TARGET_ASSETS],
+            "pipeline_health": {
+                "all_assets_ok": len(assets_payload) == len(TARGET_ASSETS),
+                "active_ml_count": sum(1 for r in ml_by_key.values() if r.model_status == "ACTIVE"),
+                "meta_ml_active_count": sum(1 for r in meta_by_key.values() if r.model_status == "ACTIVE"),
+                "drift_alert_count": sum(1 for d in drift_by_key.values() if d.get("drift_alert")),
+                "avg_ml_auc": round(float(np.mean([r.oos_auc for r in ml_by_key.values()])), 3),
+                "validated_at": datetime.now(timezone.utc).isoformat(),
+            },
             "macro_pulse": {
                 "date": macro_df.index[-1].strftime("%Y-%m-%d"),
                 "vix": round(float(last_mac["vix_level"]), 2),
                 "vix_term_ratio": round(float(last_mac["vix_term_ratio"]), 3),
                 "tnx_10y": round(float(last_mac["tnx_level"]), 2),
+                "fear_greed": round(float(last_mac.get("fear_greed_score", 50.0)), 1),
+                "market_pulse_label": pulse_label,
+                "pulse_dual_state": pulse_dual_int,
+                "pulse_spy_dd": int(round(float(last_mac.get("pulse_spy_dd", 0.0)))),
+                "pulse_qqq_dd": int(round(float(last_mac.get("pulse_qqq_dd", 0.0)))),
+                "pulse_ftd_recent": bool(float(last_mac.get("pulse_ftd_recent", 0.0)) >= 1.0),
                 "spy_dist200_pct": round(float(last_mac["spy_dist200_pct"]), 2),
                 "qqq_close": round(float(last_qqq["close"]), 2),
                 "soxx_close": round(float(last_soxx["close"]), 2),
@@ -479,11 +601,46 @@ def run_full_pipeline(
             {key: value for key, value in row.items() if key != "assets"}
             for row in evo_history[-30:][::-1]
         ],
+        "inverse_lane": inverse_lane,
+        "ops_report": ops_report,
+        "forward_live": forward_live,
+        "research_lab": research_lab,
         "signal_ledger_tail": ledger_rows[-50:][::-1],
     }
+
+    validate_snapshot_invariants(snapshot)
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
     with open(output_path, "w", encoding="utf-8") as f:
         json.dump(snapshot, f, ensure_ascii=False, indent=2)
 
     return snapshot
+
+
+def validate_snapshot_invariants(snapshot: Dict[str, Any]) -> None:
+    """DeepSeek-Harness-style runtime boundary check before publishing dashboard_snapshot.json."""
+    violations: List[str] = []
+    if snapshot.get("schema_version") != "1.0.0":
+        violations.append(f"invalid schema_version: {snapshot.get('schema_version')}")
+
+    expected = [a.key for a in TARGET_ASSETS]
+    assets = snapshot.get("assets") or {}
+    for key in expected:
+        if key not in assets:
+            violations.append(f"missing asset: {key}")
+            continue
+        a = assets[key]
+        sig = a.get("live_signal") or {}
+        w = sig.get("target_weight_pct")
+        prob = sig.get("ai_win_prob_pct")
+        if not isinstance(w, (int, float)) or not math.isfinite(w) or not (0.0 <= w <= 100.0):
+            violations.append(f"{key}: invalid target_weight_pct={w}")
+        if not isinstance(prob, (int, float)) or not math.isfinite(prob) or not (0.0 <= prob <= 100.0):
+            violations.append(f"{key}: invalid ai_win_prob_pct={prob}")
+        for span in ("actual_backtest", "extended_backtest"):
+            alpha = ((a.get(span) or {}).get("metrics") or {}).get("alpha_cagr_pct")
+            if not isinstance(alpha, (int, float)) or not math.isfinite(alpha) or alpha <= 0.0:
+                violations.append(f"{key}.{span}: alpha_cagr_pct={alpha} must be > 0")
+
+    if violations:
+        raise ValueError("Snapshot invariant check failed: " + "; ".join(violations))
