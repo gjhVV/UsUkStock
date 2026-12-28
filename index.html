@@ -643,7 +643,7 @@
             </div>
           </div>
           <ul class="audit-list">
-            <li><strong>엄격한 T+1 체결:</strong> 모든 지표와 AI 확률은 <code>t</code>일 종가까지만 사용하여 계산하고, 산출된 비중 <code>w[t]</code>는 반드시 다음 거래일 <code>t+1</code> 수익률에 적용됩니다.</li>
+            <li><strong>엄격한 T+1 체결:</strong> 모든 지표와 AI 확률은 <code>t</code>일 종가까지만 사용하여 계산하고, 산출된 비중 <code>w[t]</code>는 다음 거래일 <code>t+1</code>의 <strong>시가</strong>에 체결됩니다. 밤사이 갭은 직전 비중이 부담합니다.</li>
             <li><strong>영국 LSE ↔ 미국 시차 반영:</strong> 런던거래소는 뉴욕 마감보다 4.5시간 먼저 종료되므로, 영국 실거래(<code>QQQ5.L · SOXL.L · SMH3.L</code>) 시그널은 <code>merge_asof(..., allow_exact_matches=False)</code>로 <strong>직전 미국 거래일 종가</strong>만 참조합니다.</li>
             <li><strong>현실적 거래비용 차감:</strong> 비중 변화량 <code>|Δw|</code>마다 미국장 편도 <strong>10bp</strong>(왕복 0.20%), 영국 LSE 편도 <strong>25bp</strong>(왕복 0.50%) 수수료·스프레드를 실시간 차감합니다.</li>
             <li><strong>Purged Walk-Forward ML:</strong> 20거래일 전방 라벨과 동일한 <strong>20거래일 엠바고(Embargo)</strong>를 적용해 미래 정보 누수를 원천 봉쇄하며, OOS Brier ≤ 0.25·AUC ≥ 0.515 미달 시 자동 <code>SHADOW</code> 강등됩니다.</li>
@@ -692,7 +692,7 @@
                 <th>기준일</th>
                 <th>종목</th>
                 <th>액션</th>
-                <th class="num">종가</th>
+                <th class="num">체결가(익일 시가)</th>
                 <th class="num">목표비중</th>
                 <th>국면(Regime)</th>
                 <th class="num">AI 안전확률</th>

@@ -18,7 +18,7 @@
 
 ### 3. 런타임 경계 불변식 검증 (`validate_snapshot_invariants`)
 - **배경**: `deepseek-harness`의 런타임 경계 검증 원칙 적용. 백테스트·진화 출력이 스냅샷 계약을 깨뜨리면 대시보드 JSON 저장 전에 즉시 차단해야 함.
-- **결정**: `run_full_pipeline`이 `dashboard_snapshot.json`을 디스크에 쓰기 직전 `validate_snapshot_invariants()`를 호출해 스키마·유한수·비중 범위·알파 계약을 검증([`pipeline.py`](../src/usuk_quant/pipeline.py)).
+- **결정**: `run_full_pipeline`이 `dashboard_snapshot.json`을 디스크에 쓰기 직전 `validate_snapshot_invariants()`를 호출해 스키마·유한수·비중 범위를 검증([`pipeline.py`](../src/usuk_quant/pipeline.py)). 초기의 `alpha_cagr_pct > 0` 조건은 8번에서 폐기.
 
 ### 4. 자체 무누수 공포탐욕 극단반등 부스트 (`C_FEAR_BOOST`, `HYG/IEF/TLT`)
 - **배경**: CNN 원본 API는 봇 차단(418) 및 1년치 제한이 있어 `SPY/SMA125`, `VIX/SMA50(역)`, `HYG/IEF 20D`, `SPY/TLT 20D` 4종 252일 롤링 퍼센타일 복합지수(`fear_greed_score`, 0~100)를 구축.
@@ -42,6 +42,13 @@
   3. **결정론적 시그널(트리거) 품질 자가 감사 & 대시보드 UX** ([`backtester.py`](../src/usuk_quant/engine/backtester.py), [`index.html`](../index.html), [`app.js`](../assets/app.js)): 진입 태그별 승률·손익비·기대값·평균 보유일·180일 안정성 집계, 차트 기간 필터(`1M/3M/6M/1Y/3Y/ALL`), 상단 Market Pulse 배지, 운영 보고서 패널 추가.
   4. **`Stance` (`stance/1`) 무백필 외부 리더보드 연동** ([`stance_client.py`](../src/usuk_quant/execution/stance_client.py), [`sync_stance.py`](../scripts/sync_stance.py)): 증권사 키 없이 `TQQQ·SOXL` 목표 비중만 선언. `STANCE_API_KEY` 시크릿 등록 시 자동 가동.
   5. **텔레그램 데일리 브리핑 & 가설 사전등록 레지스트리** ([`telegram_notifier.py`](../src/usuk_quant/execution/telegram_notifier.py), [`send_telegram_brief.py`](../scripts/send_telegram_brief.py), [`daily_evolve.yml`](../.github/workflows/daily_evolve.yml)): `TELEGRAM_BOT_TOKEN`·`TELEGRAM_CHAT_ID` 등록 시 자동 발송.
+
+### 8. 다음 날 시가 체결 + `alpha > 0` 발행 조건 폐기
+- **배경**: 기존 백테스트는 `t` 종가로 계산한 신호를 같은 `t` 종가에 체결해 밤사이 갭을 공짜로 얻었음. 또한 전략이 단순 보유에 지면 스냅샷 발행이 중단되어 이긴 결과만 남는 구조였음.
+- **결정**: 백테스트·진화 점수·포트폴리오·SQQQ 레인·실시간 채점을 모두 `t+1` 시가 체결로 통일([`backtester.py`](../src/usuk_quant/engine/backtester.py)의 `next_open_returns`). 포트폴리오 주문은 해당 종목 시장이 휴장이면 다음 개장일까지 대기. 알파는 음수여도 발행.
+- **주의**: 이 문서의 8번 이전 수치와 아래 가설 원장(`H-2026-*`)은 모두 종가 체결 기준이므로 새 수치와 직접 비교하지 말 것.
+- **영향(2026-12-28 시세)**: OOS CAGR TQQQ `55.1%→33.0%`, SOXL `39.5%→18.3%`, SOXL.L `27.1%→11.9%`, SMH3.L `41.9%→47.9%`, QQQ5.L `45.6%→67.9%`. `H-2026-08` SQQQ 레인은 16y 순수 CAGR `+0.32%→-2.67%`, 손익비 `4.89→1.81`로 채택 기준 미달(`OBSERVE_ONLY` 자동 강등).
+- **한계**: 야후의 `QQQ5.L`·`SMH3.L` 바 중 약 1/3은 거래량 0에 시가=종가라, 해당 일의 영국 체결은 사실상 종가 체결로 계산됨.
 
 ---
 

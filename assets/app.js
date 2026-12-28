@@ -295,11 +295,11 @@ function renderMacroAndHero() {
     </div>
     <div class="hero-kpi">
       <span class="hero-kpi-label">실거래 평균 연초과수익</span>
-      <span class="hero-kpi-val pos">${fmtPct(avgAlphaAct, 1)}/yr</span>
+      <span class="hero-kpi-val ${clsSign(avgAlphaAct)}">${fmtPct(avgAlphaAct, 1)}/yr</span>
     </div>
     <div class="hero-kpi">
       <span class="hero-kpi-label">미학습 OOS 평균 알파</span>
-      <span class="hero-kpi-val pos">${fmtPct(avgOosAlpha, 1)}/yr</span>
+      <span class="hero-kpi-val ${clsSign(avgOosAlpha)}">${fmtPct(avgOosAlpha, 1)}/yr</span>
     </div>
     <div class="hero-kpi">
       <span class="hero-kpi-label">US+UK 통합 포트폴리오</span>

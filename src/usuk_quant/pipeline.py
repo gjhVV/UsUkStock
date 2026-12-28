@@ -543,8 +543,8 @@ def validate_snapshot_invariants(snapshot: Dict[str, Any]) -> None:
             violations.append(f"{key}: invalid ai_win_prob_pct={prob}")
         for span in ("actual_backtest", "extended_backtest"):
             alpha = ((a.get(span) or {}).get("metrics") or {}).get("alpha_cagr_pct")
-            if not isinstance(alpha, (int, float)) or not math.isfinite(alpha) or alpha <= 0.0:
-                violations.append(f"{key}.{span}: alpha_cagr_pct={alpha} must be > 0")
+            if not isinstance(alpha, (int, float)) or not math.isfinite(alpha):
+                violations.append(f"{key}.{span}: invalid alpha_cagr_pct={alpha}")
 
     if violations:
         raise ValueError("Snapshot invariant check failed: " + "; ".join(violations))

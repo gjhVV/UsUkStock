@@ -28,7 +28,7 @@ import numpy as np
 import pandas as pd
 
 from usuk_quant.config import DATA_DIR, EVOLUTION_POLICY, AssetSpec
-from usuk_quant.engine.backtester import fast_eval_score, run_backtest
+from usuk_quant.engine.backtester import fast_eval_score, next_open_returns, run_backtest, split_session_returns
 from usuk_quant.engine.genome import StrategyGenome, default_genome_for_leverage
 
 CHAMPIONS_PATH = DATA_DIR / "champions.json"
@@ -374,18 +374,18 @@ def _crossover(a: StrategyGenome, b: StrategyGenome, rng: np.random.Generator) -
 
 def _score_segment(
     w_seg: np.ndarray,
-    a_ret_seg: np.ndarray,
+    overnight_seg: np.ndarray,
+    intraday_seg: np.ndarray,
     c_ret_seg: np.ndarray,
     cost_rate: float,
 ) -> float:
     n = len(w_seg)
     if n < 20:
         return -10.0
-    exec_w = np.concatenate(([0.0], w_seg[:-1]))
-    prev_w = np.concatenate(([0.0], exec_w[:-1]))
-    dw = np.abs(exec_w - prev_w)
-    strat_r = np.clip(exec_w * a_ret_seg + (1.0 - exec_w) * c_ret_seg - dw * cost_rate, -0.99, 5.0)
-    bh_r = np.clip(a_ret_seg, -0.99, 5.0)
+    strat_r, exec_w = next_open_returns(w_seg, overnight_seg, intraday_seg, c_ret_seg, cost_rate)
+    dw = np.abs(np.diff(exec_w, prepend=0.0))
+    strat_r = np.clip(strat_r, -0.99, 5.0)
+    bh_r = np.clip((1.0 + overnight_seg) * (1.0 + intraday_seg) - 1.0, -0.99, 5.0)
     strat_r[0] = 0.0
     bh_r[0] = 0.0
 
@@ -420,7 +420,8 @@ def _score_segment(
 
 def _multi_fold_is_fitness(
     feat_is: pd.DataFrame,
-    a_ret_is: np.ndarray,
+    overnight_is: np.ndarray,
+    intraday_is: np.ndarray,
     c_ret_is: np.ndarray,
     asset: AssetSpec,
     genome: StrategyGenome,
@@ -444,12 +445,13 @@ def _multi_fold_is_fitness(
     )
     cost_rate = asset.one_way_cost_bps / 10000.0
     scores = [
-        _score_segment(w_all[s:e], a_ret_is[s:e], c_ret_is[s:e], cost_rate)
+        _score_segment(w_all[s:e], overnight_is[s:e], intraday_is[s:e], c_ret_is[s:e], cost_rate)
         for s, e in folds
     ]
     full_score = _score_segment(
         w_all[folds[0][0]:folds[-1][1]],
-        a_ret_is[folds[0][0]:folds[-1][1]],
+        overnight_is[folds[0][0]:folds[-1][1]],
+        intraday_is[folds[0][0]:folds[-1][1]],
         c_ret_is[folds[0][0]:folds[-1][1]],
         cost_rate,
     )
@@ -549,14 +551,16 @@ def evolve_asset_strategy(
     stress_elite: Tuple[float, StrategyGenome] = (-1e9, baseline_champ)
 
     feat_is = feat.iloc[:is_end]
-    a_ret_is = feat_is["a_ret1"].to_numpy(dtype=float)
+    overnight_is, intraday_is = split_session_returns(
+        feat_is["a_open"].to_numpy(dtype=float), feat_is["a_close"].to_numpy(dtype=float)
+    )
     c_ret_is = feat_is["cash_ret1"].to_numpy(dtype=float)
     ml_probs_is = ml_probs[:is_end] if (ml_probs is not None and len(ml_probs) >= is_end) else None
     meta_probs_is = meta_probs[:is_end] if (meta_probs is not None and len(meta_probs) >= is_end) else None
 
     for gen in range(generations):
         evals = [
-            (*_multi_fold_is_fitness(feat_is, a_ret_is, c_ret_is, asset, g, ml_probs_is, meta_probs_is, folds), g)
+            (*_multi_fold_is_fitness(feat_is, overnight_is, intraday_is, c_ret_is, asset, g, ml_probs_is, meta_probs_is, folds), g)
             for g in pop
         ]
         evals.sort(key=lambda x: x[0], reverse=True)

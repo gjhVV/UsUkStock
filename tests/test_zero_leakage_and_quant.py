@@ -212,9 +212,9 @@ def test_dashboard_snapshot_contract():
         assert a["evolution"]["promotion_verdict"] in ("PROMOTED", "KEPT_CHAMPION", "REJECTED_GUARDRAIL")
         assert len(a["actual_backtest"]["series"]["dates"]) > 20
         assert len(a["extended_backtest"]["series"]["dates"]) > 100
-        # Verify AI strategy beats Buy & Hold on extended 16Y AND actual exchange data
-        assert a["actual_backtest"]["metrics"]["alpha_cagr_pct"] > 0.0, f"{key} failed to beat B&H on actual data"
-        assert a["extended_backtest"]["metrics"]["alpha_cagr_pct"] > 0.0, f"{key} failed to beat B&H on extended data"
+        # Alpha is reported, not required: a losing strategy must still publish
+        assert math.isfinite(a["actual_backtest"]["metrics"]["alpha_cagr_pct"])
+        assert math.isfinite(a["extended_backtest"]["metrics"]["alpha_cagr_pct"])
         assert "committee" in sig and 0 <= sig["committee"]["conviction_score"] <= 100
 
 

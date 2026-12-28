@@ -1,7 +1,7 @@
 """Zero-Backfill Forward-Live Out-of-Time Performance Tracker (Live vs Backtest Audit).
 
 Reads immutable daily signal declarations from `data/signal_ledger.jsonl` and grades each
-signal strictly forward against the REALIZED next-session (T+1) exchange return from Yahoo
+signal strictly forward from its next-session (T+1) OPEN fill, using exchange prices from Yahoo
 Finance minus realistic execution cost (10bp US / 25bp UK LSE) + BIL T-Bill yield when idle.
 
 Tracks official 63-trading-day forward milestone progress (matching Stance's live standard),
@@ -97,6 +97,7 @@ def evaluate_forward_live_track_record(
             continue
 
         px = price_df["close"].sort_index()
+        px_open = price_df["open"].sort_index()
         px_dates = list(px.index)
         date_to_pos = {d.strftime("%Y-%m-%d"): idx for idx, d in enumerate(px_dates)}
 
@@ -119,21 +120,25 @@ def evaluate_forward_live_track_record(
             next_ts = px_dates[pos + 1]
             next_dt_s = next_ts.strftime("%Y-%m-%d")
             c0 = float(px.iloc[pos])
+            o1 = float(px_open.iloc[pos + 1])
             c1 = float(px.iloc[pos + 1])
-            if c0 <= 0.0 or c1 <= 0.0:
+            if c0 <= 0.0 or o1 <= 0.0 or c1 <= 0.0:
                 prev_w = w
                 continue
 
             a_ret = (c1 / c0) - 1.0
             c_ret = float(bil_rets.loc[next_ts]) if next_ts in bil_rets.index else 0.0
             cost = abs(w - prev_w) * cost_rate
-            net_ret = w * a_ret + (1.0 - w) * c_ret - cost
+            # Previous weight bears the overnight gap; the new weight fills at the open
+            day_ret = (c1 / o1) - 1.0
+            gross = (1.0 + prev_w * ((o1 / c0) - 1.0)) * (1.0 + w * day_ret) - 1.0
+            net_ret = gross + (1.0 - w) * c_ret - cost
 
             eq *= 1.0 + max(-0.99, net_ret)
             bh_eq *= 1.0 + max(-0.99, a_ret)
             graded += 1
             total_graded_obs += 1
-            if (w >= 0.15 and a_ret > 0.0) or (w < 0.15 and a_ret <= 0.0):
+            if (w >= 0.15 and day_ret > 0.0) or (w < 0.15 and day_ret <= 0.0):
                 hits += 1
                 total_hits += 1
 

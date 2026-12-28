@@ -2,8 +2,9 @@
 
 Zero-leakage execution rule:
 - Signal weight `w[t]` determined strictly from information <= close of day `t`
-  is applied to day `t+1` returns:
-      net_ret[t+1] = w[t] * asset_ret[t+1] + (1 - w[t]) * cash_ret[t+1] - |w[t] - w[t-1]| * cost_rate
+  is filled at the OPEN of day `t+1`. The previous weight `w[t-1]` still bears the overnight gap:
+      net_ret[t+1] = (1 + w[t-1] * overnight[t+1]) * (1 + w[t] * intraday[t+1]) - 1
+                     + (1 - w[t]) * cash_ret[t+1] - |w[t] - w[t-1]| * cost_rate
 - Evaluates BOTH T-Bill Cash Parking (`use_cash_yield=True`) and Pure 0% Cash (`use_cash_yield=False`).
 - Produces complete round-trip trade ledger, stress-period performance breakdown, and risk-adjusted metrics.
 """
@@ -36,6 +37,28 @@ class BacktestResult:
     stop_prices: np.ndarray
     trades: List[Dict[str, Any]]
     stress_breakdown: List[Dict[str, Any]]
+
+
+def split_session_returns(open_: np.ndarray, close: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+    """Split close-to-close returns into (prev close -> open, open -> close)."""
+    overnight = np.concatenate(([0.0], open_[1:] / np.maximum(1e-9, close[:-1]) - 1.0))
+    intraday = close / np.maximum(1e-9, open_) - 1.0
+    return overnight, intraday
+
+
+def next_open_returns(
+    target_w: np.ndarray,
+    overnight: np.ndarray,
+    intraday: np.ndarray,
+    cash_ret: np.ndarray | float,
+    cost_rate: float,
+) -> Tuple[np.ndarray, np.ndarray]:
+    """Net daily returns and held weights when `target_w[t]` (set at close t) fills at open t+1."""
+    exec_w = np.concatenate(([0.0], target_w[:-1]))
+    prev_w = np.concatenate(([0.0], exec_w[:-1]))
+    gross = (1.0 + prev_w * overnight) * (1.0 + exec_w * intraday) - 1.0
+    net = gross + (1.0 - exec_w) * cash_ret - np.abs(exec_w - prev_w) * cost_rate
+    return net, exec_w
 
 
 def compute_performance_metrics(
@@ -148,13 +171,16 @@ def compute_performance_metrics(
 
 def _extract_trades(
     dates: pd.DatetimeIndex,
-    closes: np.ndarray,
+    fills: np.ndarray,
     weights: np.ndarray,
     action_tags: List[str],
     reasons: List[str],
     cost_rate: float,
 ) -> List[Dict[str, Any]]:
-    """Extract every artistic buy/trim/exit execution event and compute round-trip PnL."""
+    """Extract every artistic buy/trim/exit execution event and compute round-trip PnL.
+
+    `date` is the signal date; `fills[i]` is the price at which the signal of day i executes.
+    """
     trades: List[Dict[str, Any]] = []
     n = len(dates)
     prev_w = 0.0
@@ -166,7 +192,7 @@ def _extract_trades(
 
     for i in range(n):
         w = float(weights[i])
-        c = float(closes[i])
+        c = float(fills[i])
         dt_str = dates[i].strftime("%Y-%m-%d")
         if prev_w > 0.0 and c > pos_peak_price:
             pos_peak_price = c
@@ -358,18 +384,14 @@ def run_backtest(
     a_ret = sub["a_ret1"].to_numpy(dtype=float)
     c_ret = sub["cash_ret1"].to_numpy(dtype=float)
     u_close = sub["u_close"].to_numpy(dtype=float)
+    a_open = sub["a_open"].to_numpy(dtype=float)
     a_close = sub["a_close"].to_numpy(dtype=float)
 
-    # STRICT T+1 EXECUTION: weight decided at close of day t-1 earns return of day t!
-    exec_w = np.concatenate(([0.0], w[:-1]))
-    prev_exec_w = np.concatenate(([0.0], exec_w[:-1]))
-    dw = np.abs(exec_w - prev_exec_w)
+    # STRICT T+1 EXECUTION: weight decided at close of day t-1 fills at the open of day t!
+    overnight, intraday = split_session_returns(a_open, a_close)
     cost_rate = asset.one_way_cost_bps / 10000.0
-    costs = dw * cost_rate
-
-    cash_component = (1.0 - exec_w) * c_ret if use_cash_yield else 0.0
-    strat_ret = exec_w * a_ret + cash_component - costs
-    pure_cash_ret = exec_w * a_ret - costs
+    pure_cash_ret, exec_w = next_open_returns(w, overnight, intraday, 0.0, cost_rate)
+    strat_ret = pure_cash_ret + (1.0 - exec_w) * c_ret if use_cash_yield else pure_cash_ret.copy()
 
     # Floor daily return at -0.99 to prevent negative equity numerical artifacts
     strat_ret = np.clip(strat_ret, -0.99, 5.0)
@@ -381,8 +403,10 @@ def run_backtest(
     strat_ret[0] = 0.0
     pure_cash_ret[0] = 0.0
 
+    # The last signal has no next open yet, so its close stands in as the pending fill price
+    fills = np.append(a_open[1:], a_close[-1])
     trades = (
-        _extract_trades(sub.index, a_close, w, tags, reasons, cost_rate)
+        _extract_trades(sub.index, fills, w, tags, reasons, cost_rate)
         if collect_details
         else []
     )

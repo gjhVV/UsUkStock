@@ -10,11 +10,11 @@
 
 | 구분 | 티커 | 종목명 | 배율 | 기초자산 | 편도 비용 | 시차 방어 |
 |---|---|---|---|---|---|---|
-| 미국 (US) | `TQQQ` | ProShares UltraPro QQQ | 3x | `QQQ` | 10 bp | T+1 체결 |
-| 미국 (US) | `SOXL` | Direxion Daily Semiconductor Bull 3X | 3x | `SOXX` | 10 bp | T+1 체결 |
-| 영국 (UK LSE) | `QQQ5.L` | Leverage Shares 5x Long US Tech 100 (USD) | 5x | `QQQ` | 25 bp | 직전 미국 종가 + T+1 |
-| 영국 (UK LSE) | `SOXL.L` | Leverage Shares 4x Long Semiconductors (USD) | 4x | `SOXX` | 25 bp | 직전 미국 종가 + T+1 |
-| 영국 (UK LSE) | `SMH3.L` | Leverage Shares 3x Long Semiconductors (USD) | 3x | `SMH` | 25 bp | 직전 미국 종가 + T+1 |
+| 미국 (US) | `TQQQ` | ProShares UltraPro QQQ | 3x | `QQQ` | 10 bp | T+1 시가 체결 |
+| 미국 (US) | `SOXL` | Direxion Daily Semiconductor Bull 3X | 3x | `SOXX` | 10 bp | T+1 시가 체결 |
+| 영국 (UK LSE) | `QQQ5.L` | Leverage Shares 5x Long US Tech 100 (USD) | 5x | `QQQ` | 25 bp | 직전 미국 종가 + T+1 시가 체결 |
+| 영국 (UK LSE) | `SOXL.L` | Leverage Shares 4x Long Semiconductors (USD) | 4x | `SOXX` | 25 bp | 직전 미국 종가 + T+1 시가 체결 |
+| 영국 (UK LSE) | `SMH3.L` | Leverage Shares 3x Long Semiconductors (USD) | 3x | `SMH` | 25 bp | 직전 미국 종가 + T+1 시가 체결 |
 
 > 위험 회피(Cash Defense) 구간에서는 대기 현금을 미국 초단기 국채 ETF(`BIL`)에 파킹하며, 대시보드에서 **BIL 이자 포함 수익률**과 **순수 0% 현금 수익률**을 모두 분리 검증할 수 있습니다.
 

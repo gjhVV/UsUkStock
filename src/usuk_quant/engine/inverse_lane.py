@@ -9,7 +9,7 @@ Empirical findings (16-year 2010–2026 & OOS ablation):
   crisis protection.
 
 Zero-leakage guarantee:
-- Weight `w[t]` uses strictly close <= `t`, executed at `t+1` with 10bp one-way cost.
+- Weight `w[t]` uses strictly close <= `t`, filled at the open of `t+1` with 10bp one-way cost.
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ from typing import Any, Dict, List
 import numpy as np
 import pandas as pd
 
-from usuk_quant.engine.backtester import compute_performance_metrics
+from usuk_quant.engine.backtester import compute_performance_metrics, next_open_returns, split_session_returns
 from usuk_quant.indicators.market_pulse import PULSE_CORRECTION, PULSE_LABELS
 
 
@@ -62,7 +62,10 @@ def run_separate_inverse_lane(
         }
 
     sq_c = inv_df["close"].reindex(idx).to_numpy(dtype=float)
+    sq_o = inv_df["open"].reindex(idx).to_numpy(dtype=float)
     sq_ret = np.concatenate(([0.0], np.diff(sq_c) / np.maximum(1e-9, sq_c[:-1])))
+    # Signal of day i fills at open i+1 (the last bar has no next open yet: close is a placeholder)
+    fills = np.append(sq_o[1:], sq_c[-1])
 
     q_c = qqq_df["close"].reindex(idx)
     q_arr = q_c.to_numpy(dtype=float)
@@ -83,7 +86,6 @@ def run_separate_inverse_lane(
 
     w = np.zeros(n, dtype=float)
     in_pos = False
-    cum_factor = 1.0
     hold_days = 0
     cooldown = 0
     entry_date = ""
@@ -104,9 +106,8 @@ def run_separate_inverse_lane(
         )
 
         if in_pos:
-            cum_factor *= 1.0 + sq_ret[i]
             hold_days += 1
-            pnl_pct = (cum_factor - 1.0) * 100.0
+            pnl_pct = (sq_c[i] / max(1e-9, entry_price) - 1.0) * 100.0
 
             exit_reason = ""
             if pnl_pct <= cfg.stop_loss_pct:
@@ -121,13 +122,14 @@ def run_separate_inverse_lane(
                 exit_reason = "QQQ 20일선 회복·스위치 OFF"
 
             if exit_reason:
-                net_pnl = round(pnl_pct - 2.0 * cost_rate * 100.0, 2)
+                fill_pnl_pct = (fills[i] / max(1e-9, entry_price) - 1.0) * 100.0
+                net_pnl = round(fill_pnl_pct - 2.0 * cost_rate * 100.0, 2)
                 trades.append(
                     {
                         "entry_date": entry_date,
                         "exit_date": idx[i].strftime("%Y-%m-%d"),
                         "entry_price": round(entry_price, 2),
-                        "exit_price": round(float(sq_c[i]), 2),
+                        "exit_price": round(float(fills[i]), 2),
                         "hold_days": hold_days,
                         "pnl_pct": net_pnl,
                         "exit_reason": exit_reason,
@@ -143,17 +145,17 @@ def run_separate_inverse_lane(
                 cooldown -= 1
             elif crash_switch and failed_rally_break:
                 in_pos = True
-                cum_factor = 1.0
                 hold_days = 0
                 entry_date = idx[i].strftime("%Y-%m-%d")
-                entry_price = float(sq_c[i])
+                entry_price = float(fills[i])
                 w[i] = 1.0
 
-    # Strict T+1 execution
-    exec_w = np.concatenate(([0.0], w[:-1]))
-    dw = np.abs(np.diff(exec_w, prepend=0.0))
-    strat_ret = np.clip(exec_w * sq_ret + (1.0 - exec_w) * c_ret - dw * cost_rate, -0.99, 5.0)
-    pure_ret = np.clip(exec_w * sq_ret - dw * cost_rate, -0.99, 5.0)
+    # Strict T+1 execution at the next open
+    overnight, intraday = split_session_returns(sq_o, sq_c)
+    strat_ret, exec_w = next_open_returns(w, overnight, intraday, c_ret, cost_rate)
+    pure_ret, _ = next_open_returns(w, overnight, intraday, 0.0, cost_rate)
+    strat_ret = np.clip(strat_ret, -0.99, 5.0)
+    pure_ret = np.clip(pure_ret, -0.99, 5.0)
     strat_ret[warmup] = 0.0
     pure_ret[warmup] = 0.0
 

@@ -19,7 +19,7 @@
 ## Milestone 1: 영국장 실상장 구간(2024~) 알파 부스트 연구 (`feat/codex-uk-alpha`)
 - [ ] `SOXL.L`(4x, 2024-04 상장) 및 `uk_turbo_actual` 포트폴리오의 실상장 구간 절대 수익률 개선 실험
 - [ ] 런던장 개장 전 미국 프리마켓/야간 선물 대용 시그널 또는 `us_signal_lag_days=1` 구간 전용 4x/5x 변동성 감속 튜닝
-- [ ] 기존 `data/champions.json` 대비 OOS Calmar·CAGR 우위 입증 시 `evolve` 결과 반영 (단, `alpha_cagr_pct > 0` 계약 유지)
+- [ ] 기존 `data/champions.json` 대비 OOS Calmar·CAGR 우위 입증 시 `evolve` 결과 반영
 
 ## Milestone 2: 조건부 위기 전용 양방향 헷지 실험 (`feat/codex-crisis-hedge`)
 - [ ] `src/usuk_quant/engine/backtester.py` 및 `genome.py`에 선택적 **위기 전용 인버스 헷지 모드(`SQQQ` / `SOXS`)** 추가 (기본값 비활성, 기존 `[0.0, 1.0]` 계약 보존)
