@@ -59,5 +59,5 @@ python scripts/run_pipeline.py --mode daily --force-refresh
 
 ## GitHub Pages & 자동화
 
-- **GitHub Actions** ([`.github/workflows/daily_evolve.yml`](.github/workflows/daily_evolve.yml)): 매주 평일 22:30 UTC (한국시간 오전 07:30, 영국·미국 장 마감 직후) 자동 실행되어 최신 데이터 수집, AI 진화, 테스트 검증, `data/` 스냅샷 커밋을 수행합니다.
+- **GitHub Actions** ([`.github/workflows/daily_evolve.yml`](.github/workflows/daily_evolve.yml)): 매주 평일 22:30 UTC (한국시간 오전 07:30, 영국·미국 장 마감 직후) 자동 실행되어 최신 데이터 수집, 고정된 Champion의 일간 신호 발행, 테스트 검증, `data/` 스냅샷 커밋을 수행합니다. Champion 진화·승격은 수동 실행(`workflow_dispatch`)으로만 동작합니다.
 - **GitHub Pages**: 저장소 `Settings → Pages → Deploy from a branch (main / root)`를 활성화하면 `index.html` 대시보드가 즉시 서비스됩니다.

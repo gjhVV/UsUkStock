@@ -50,6 +50,10 @@
 - **영향(2026-12-28 시세)**: OOS CAGR TQQQ `55.1%→33.0%`, SOXL `39.5%→18.3%`, SOXL.L `27.1%→11.9%`, SMH3.L `41.9%→47.9%`, QQQ5.L `45.6%→67.9%`. `H-2026-08` SQQQ 레인은 16y 순수 CAGR `+0.32%→-2.67%`, 손익비 `4.89→1.81`로 채택 기준 미달(`OBSERVE_ONLY` 자동 강등).
 - **한계**: 야후의 `QQQ5.L`·`SMH3.L` 바 중 약 1/3은 거래량 0에 시가=종가라, 해당 일의 영국 체결은 사실상 종가 체결로 계산됨.
 
+### 9. 예약 자동 연구·승격 중단 (Champion 고정)
+- **배경**: `offhours_research.yml`이 평일 장외·주말마다 같은 OOS 구간을 다시 채점해 승격하면서 OOS가 사실상 학습 데이터가 됨. OOS를 보지 않은 진화 15회의 OOS CAGR 평균은 약 `18%`로, 당시 Champion의 약 `41%`에 크게 못 미침(종가 체결 기준).
+- **결정**: 예약 실행을 제거하고 수동 실행만 유지. Champion은 고정하고 실시간 원장(`signal_ledger.jsonl`) 성과로만 평가. 예약 재도입은 `test_no_workflow_promotes_champions_on_a_schedule`이 차단.
+
 ---
 
 ## Hypothesis Registry (가설 사전등록 · 실증 판정 원장)
