@@ -10,11 +10,11 @@
 
 | 구분 | 티커 | 종목명 | 배율 | 기초자산 | 편도 비용 | 시차 방어 |
 |---|---|---|---|---|---|---|
-| 미국 (US) | `TQQQ` | ProShares UltraPro QQQ | 3x | `QQQ` | 10 bp | T+1 체결 |
-| 미국 (US) | `SOXL` | Direxion Daily Semiconductor Bull 3X | 3x | `SOXX` | 10 bp | T+1 체결 |
-| 영국 (UK LSE) | `QQQ5.L` | Leverage Shares 5x Long US Tech 100 (USD) | 5x | `QQQ` | 25 bp | 직전 미국 종가 + T+1 |
-| 영국 (UK LSE) | `SOXL.L` | Leverage Shares 4x Long Semiconductors (USD) | 4x | `SOXX` | 25 bp | 직전 미국 종가 + T+1 |
-| 영국 (UK LSE) | `SMH3.L` | Leverage Shares 3x Long Semiconductors (USD) | 3x | `SMH` | 25 bp | 직전 미국 종가 + T+1 |
+| 미국 (US) | `TQQQ` | ProShares UltraPro QQQ | 3x | `QQQ` | 10 bp | T+1 시가 체결 |
+| 미국 (US) | `SOXL` | Direxion Daily Semiconductor Bull 3X | 3x | `SOXX` | 10 bp | T+1 시가 체결 |
+| 영국 (UK LSE) | `QQQ5.L` | Leverage Shares 5x Long US Tech 100 (USD) | 5x | `QQQ` | 25 bp | 직전 미국 종가 + T+1 시가 체결 |
+| 영국 (UK LSE) | `SOXL.L` | Leverage Shares 4x Long Semiconductors (USD) | 4x | `SOXX` | 25 bp | 직전 미국 종가 + T+1 시가 체결 |
+| 영국 (UK LSE) | `SMH3.L` | Leverage Shares 3x Long Semiconductors (USD) | 3x | `SMH` | 25 bp | 직전 미국 종가 + T+1 시가 체결 |
 
 > 위험 회피(Cash Defense) 구간에서는 대기 현금을 미국 초단기 국채 ETF(`BIL`)에 파킹하며, 대시보드에서 **BIL 이자 포함 수익률**과 **순수 0% 현금 수익률**을 모두 분리 검증할 수 있습니다.
 
@@ -32,7 +32,7 @@
 3. **예술적 매수·매도 엔진 (`engine/genome.py`, `engine/backtester.py`)**
    - **장기 추세 히스테리시스(SMA 150/200/220)**: 횡보 휩쏘를 제거하고 하락장 초입 전량 방어.
    - **변동성 드래그 타게팅 & VIX 백워데이션 브레이크**: 3x/4x/5x 복리 훼손 구간에서 비중을 연속 감속.
-   - **낙폭과대 스나이퍼(Dip-Buy Sniper)**: 극단적 투매(`RSI2`·`Z-Score`·`VIX` 진정)에서 V자 반등 포착.
+   - **낙폭과대 스나이퍼(Dip-Buy Sniper)**: 극단적 투매(`RSI2`·`Z-Score`·`VIX` 진정)에서 V자 반등 포착. 반도체 3종목은 비중 30% 상한(`dip_weight_cap`).
    - **과열 분할 익절(Euphoria Trim)**: 급등 과열 구간에서 부분 수익 확정 후 눌림목 재진입.
    - **Chandelier ATR 트레일링 스탑 + 단기 쿨다운 + Freqtrade StoplossGuard**: 연속 손절 방어.
 4. **자가진화 AI 엔진 (`evolution/ml_predictor.py`, `evolution/genetic_evolver.py`)**
@@ -59,5 +59,5 @@ python scripts/run_pipeline.py --mode daily --force-refresh
 
 ## GitHub Pages & 자동화
 
-- **GitHub Actions** ([`.github/workflows/daily_evolve.yml`](.github/workflows/daily_evolve.yml)): 매주 평일 22:30 UTC (한국시간 오전 07:30, 영국·미국 장 마감 직후) 자동 실행되어 최신 데이터 수집, AI 진화, 테스트 검증, `data/` 스냅샷 커밋을 수행합니다.
+- **GitHub Actions** ([`.github/workflows/daily_evolve.yml`](.github/workflows/daily_evolve.yml)): 매주 평일 22:30 UTC (한국시간 오전 07:30, 영국·미국 장 마감 직후) 자동 실행되어 최신 데이터 수집, 고정된 Champion의 일간 신호 발행, 테스트 검증, `data/` 스냅샷 커밋을 수행합니다. Champion 진화·승격은 수동 실행(`workflow_dispatch`)으로만 동작합니다.
 - **GitHub Pages**: 저장소 `Settings → Pages → Deploy from a branch (main / root)`를 활성화하면 `index.html` 대시보드가 즉시 서비스됩니다.

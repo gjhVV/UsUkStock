@@ -1,11 +1,7 @@
-name: Unified 24/7 AI Self-Evolution & Research Lab
+name: Manual AI Evolution & Research Lab
 
 on:
-  schedule:
-    # Weekday off-hours (after US close & before UK LSE pre-market: 00:30 & 04:30 UTC Tue-Sat)
-    - cron: "30 0,4 * * 2-6"
-    # Full weekend deep research loop (every 4 hours all Saturday & Sunday UTC)
-    - cron: "30 */4 * * 6,0"
+  # Manual only: each run re-reads the OOS holdout and may promote on it (docs/DECISIONS.md #9)
   workflow_dispatch:
     inputs:
       rounds:

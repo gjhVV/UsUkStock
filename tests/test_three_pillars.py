@@ -30,7 +30,10 @@ from usuk_quant.execution.ibkr_broker import (
 def test_forward_live_tracker_grades_t_plus_1_zero_backfill(tmp_path: Path):
     dates = pd.bdate_range("2026-01-05", periods=5)
     # TQQQ moves +10% on day 1->2, -10% on day 2->3
-    tqqq_df = pd.DataFrame({"close": [100.0, 110.0, 99.0, 105.0, 106.0]}, index=dates)
+    # (each session opens at the prior close, so the whole move is intraday)
+    tqqq_df = pd.DataFrame(
+        {"open": [100.0, 100.0, 110.0, 99.0, 105.0], "close": [100.0, 110.0, 99.0, 105.0, 106.0]}, index=dates
+    )
     bil_df = pd.DataFrame({"close": [100.0, 100.01, 100.02, 100.03, 100.04]}, index=dates)
     raw = {"TQQQ": tqqq_df, "BIL": bil_df}
 
@@ -105,7 +108,7 @@ def test_ibkr_broker_supports_all_5_us_uk_assets_and_slippage_audit(tmp_path: Pa
 def test_all_weather_gold_diversifier_allocates_gld_in_uptrend_and_respects_cap():
     dates = pd.bdate_range("2024-01-02", periods=160)
     # Rising GLD trend (above SMA100 & ROC20 > 0)
-    gld_df = pd.DataFrame({"close": np.linspace(180.0, 240.0, 160)}, index=dates)
+    gld_df = pd.DataFrame({"open": np.linspace(180.0, 240.0, 160), "close": np.linspace(180.0, 240.0, 160)}, index=dates)
     bil_df = pd.DataFrame({"close": np.linspace(91.0, 93.0, 160)}, index=dates)
 
     # Mock single-asset BacktestResult with 100% conviction weight
@@ -113,7 +116,7 @@ def test_all_weather_gold_diversifier_allocates_gld_in_uptrend_and_respects_cap(
     zeros = pd.Series(np.zeros(160), index=dates)
     tqqq_spec = TARGET_ASSETS[0]
     feat = pd.DataFrame(
-        {"a_close": np.linspace(40.0, 60.0, 160), "u_roc20_pct": np.full(160, 5.0)},
+        {"a_open": np.linspace(40.0, 60.0, 160), "a_close": np.linspace(40.0, 60.0, 160), "u_roc20_pct": np.full(160, 5.0)},
         index=dates,
     )
     res = BacktestResult(

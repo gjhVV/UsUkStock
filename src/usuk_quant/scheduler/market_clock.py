@@ -84,10 +84,10 @@ def get_market_clock_status(now_utc: Optional[datetime] = None) -> MarketClockSt
         mode = "RESEARCH_LOOP"
         research_allowed = True
         if ny_dt.weekday() >= 5 and ldn_dt.weekday() >= 5:
-            reason = "주말 양 시장 휴장 — 24시간 심층 연구·자가진화 모드 활성"
-            hint = "월요일 LSE 개장 15분 전(07:45 London) 자동 정지 및 Champion 동결"
+            reason = "주말 양 시장 휴장 — 수동 연구 실행 가능 (자동 승격 중단)"
+            hint = "월요일 LSE 개장 15분 전(07:45 London)부터 수동 연구 차단"
         else:
-            reason = "미국·영국 양 시장 장외 시간 — 자율 연구·검증·메모리 학습 활성"
+            reason = "미국·영국 양 시장 장외 시간 — 수동 연구 실행 가능 (자동 승격 중단)"
             hint = "다음 LSE 개장 15분 전(07:45 London) 자동 TRADE_ONLY 전환"
 
     return MarketClockStatus(

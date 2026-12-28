@@ -100,3 +100,12 @@ def test_ucb1_research_memory_and_deflated_hurdle_progression(tmp_path: Path):
     assert summary["total_rounds"] == len(RESEARCH_ARMS)
     assert summary["total_promotions"] == 1
     assert summary["arm_leaderboard"][0]["arm"] == "micro_ai_moe"
+
+
+def test_no_workflow_promotes_champions_on_a_schedule():
+    """OOS를 반복 조회하는 진화·승격은 사람이 수동 실행할 때만 돌아야 한다 (DECISIONS 9번)."""
+    workflows = Path(__file__).resolve().parents[1] / ".github" / "workflows"
+    research = (workflows / "offhours_research.yml").read_text(encoding="utf-8")
+    daily = (workflows / "daily_evolve.yml").read_text(encoding="utf-8")
+    assert "schedule:" not in research and "workflow_dispatch:" in research
+    assert "inputs.mode || 'daily'" in daily

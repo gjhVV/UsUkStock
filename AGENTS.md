@@ -22,9 +22,9 @@
 - 임시 파일, 캐시(`data/cache/`, `__pycache__/`, `.pytest_cache/`, `*.log`)는 절대 커밋하지 말 것
 
 ## Strict Quant Invariants (절대 준수)
-1. **Zero-Leakage & T+1 Execution**: 시그널 `w[t]`는 반드시 종가 `<= t` 데이터만 사용하고, 수익률은 `t+1`에 적용할 것.
+1. **Zero-Leakage & T+1 Execution**: 시그널 `w[t]`는 반드시 종가 `<= t` 데이터만 사용하고, `t+1` **시가**에 체결할 것(`next_open_returns`). `t` 종가 체결 금지 — 밤사이 갭은 직전 비중 `w[t-1]`이 부담.
 2. **UK LSE Timezone Lag**: 영국 런던장(`QQQ5.L`, `SOXL.L`, `SMH3.L`) 실거래 바(`is_synthetic == False`)에는 당일 미국 종가가 아닌 **직전 미국 종가(`allow_exact_matches=False`)**만 사용할 것.
-3. **Runtime Boundary & Snapshot Contract**: `data/dashboard_snapshot.json`은 저장 직전 `validate_snapshot_invariants()`를 통과해야 하며(`schema_version: "1.0.0"`, `alpha_cagr_pct > 0`), `pytest -v`가 항상 통과해야 함.
+3. **Runtime Boundary & Snapshot Contract**: `data/dashboard_snapshot.json`은 저장 직전 `validate_snapshot_invariants()`를 통과해야 하며(`schema_version: "1.0.0"`, 유한수·비중 범위). `alpha_cagr_pct`는 음수여도 그대로 발행할 것, `pytest -v`가 항상 통과해야 함.
 
 ## Verification Commands
 ```bash

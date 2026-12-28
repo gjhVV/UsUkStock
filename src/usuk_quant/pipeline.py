@@ -458,16 +458,11 @@ def run_full_pipeline(
     }
     evo_history = record_evolution_run(evo_summary)
 
-    # MarketClock Mutex & 24/7 Off-Hours UCB1 Research Lab telemetry
+    # MarketClock Mutex & UCB1 Research Lab telemetry
     clock_status = get_market_clock_status()
     research_rows = load_research_memory()
     research_lab = {
         "market_clock": clock_status.to_dict(),
-        "schedule": {
-            "weekday_offhours_utc": "00:30, 04:30 UTC (평일 장외 · 09:30, 13:30 KST)",
-            "weekend_marathon_utc": "토·일 4시간마다 자동 연구 (48시간 12세션)",
-            "live_market_lock": "영국 LSE(07:45~16:40 London) & 미국(09:15~16:15 NY) 장중 연구 100% 정지",
-        },
         **summarize_research_memory(research_rows, [a.key for a in TARGET_ASSETS]),
     }
 
@@ -543,8 +538,8 @@ def validate_snapshot_invariants(snapshot: Dict[str, Any]) -> None:
             violations.append(f"{key}: invalid ai_win_prob_pct={prob}")
         for span in ("actual_backtest", "extended_backtest"):
             alpha = ((a.get(span) or {}).get("metrics") or {}).get("alpha_cagr_pct")
-            if not isinstance(alpha, (int, float)) or not math.isfinite(alpha) or alpha <= 0.0:
-                violations.append(f"{key}.{span}: alpha_cagr_pct={alpha} must be > 0")
+            if not isinstance(alpha, (int, float)) or not math.isfinite(alpha):
+                violations.append(f"{key}.{span}: invalid alpha_cagr_pct={alpha}")
 
     if violations:
         raise ValueError("Snapshot invariant check failed: " + "; ".join(violations))

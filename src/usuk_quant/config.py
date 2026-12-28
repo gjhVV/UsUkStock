@@ -30,6 +30,7 @@ class AssetSpec:
     airbag_trigger_pct: float | None  # LSE intraday rebalance airbag threshold on underlying
     us_signal_lag_days: int   # 0 for US (same close), 1 for UK LSE (LSE closes 4.5h before US!)
     color: str                # Signature UI accent color
+    dip_weight_cap: float = 1.0  # Max weight for bear-trend dip buys (risk limit, not an evolvable gene)
 
     def to_dict(self) -> dict:
         d = asdict(self)
@@ -71,6 +72,7 @@ TARGET_ASSETS: Tuple[AssetSpec, ...] = (
         airbag_trigger_pct=None,
         us_signal_lag_days=0,
         color="#818cf8",
+        dip_weight_cap=0.30,
     ),
     AssetSpec(
         key="QQQ5_L",
@@ -105,6 +107,7 @@ TARGET_ASSETS: Tuple[AssetSpec, ...] = (
         airbag_trigger_pct=12.5,
         us_signal_lag_days=1,
         color="#fb923c",
+        dip_weight_cap=0.30,
     ),
     AssetSpec(
         key="SMH3_L",
@@ -122,6 +125,7 @@ TARGET_ASSETS: Tuple[AssetSpec, ...] = (
         airbag_trigger_pct=16.67,
         us_signal_lag_days=1,
         color="#34d399",
+        dip_weight_cap=0.30,
     ),
 )
 

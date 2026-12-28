@@ -257,7 +257,7 @@ function renderMacroAndHero() {
     : "";
 
   const rlabBadge = research_lab
-    ? `<span class="macro-pill" id="pill-research-jump" style="cursor:pointer;" title="통합 AI 자가진화 연구실로 이동">🧬 24/7 진화실<strong class="pos">${research_lab.total_rounds || 0}실험 · ${research_lab.total_promotions || 0}승격</strong></span>`
+    ? `<span class="macro-pill" id="pill-research-jump" style="cursor:pointer;" title="통합 AI 자가진화 연구실로 이동">🧬 진화실<strong class="pos">${research_lab.total_rounds || 0}실험 · ${research_lab.total_promotions || 0}승격</strong></span>`
     : "";
 
   document.getElementById("macro-pills").innerHTML = `
@@ -295,11 +295,11 @@ function renderMacroAndHero() {
     </div>
     <div class="hero-kpi">
       <span class="hero-kpi-label">실거래 평균 연초과수익</span>
-      <span class="hero-kpi-val pos">${fmtPct(avgAlphaAct, 1)}/yr</span>
+      <span class="hero-kpi-val ${clsSign(avgAlphaAct)}">${fmtPct(avgAlphaAct, 1)}/yr</span>
     </div>
     <div class="hero-kpi">
       <span class="hero-kpi-label">미학습 OOS 평균 알파</span>
-      <span class="hero-kpi-val pos">${fmtPct(avgOosAlpha, 1)}/yr</span>
+      <span class="hero-kpi-val ${clsSign(avgOosAlpha)}">${fmtPct(avgOosAlpha, 1)}/yr</span>
     </div>
     <div class="hero-kpi">
       <span class="hero-kpi-label">US+UK 통합 포트폴리오</span>
@@ -936,7 +936,9 @@ function renderEvolution() {
   // Genome DNA grid
   const dnaGrid = document.getElementById("genome-dna-grid");
   dnaGrid.innerHTML = "";
-  Object.entries(ev.champion_genome || {}).forEach(([k, v]) => {
+  const dipCap = a.spec.dip_weight_cap ?? 1;
+  Object.entries(ev.champion_genome || {}).forEach(([k, raw]) => {
+    const v = k === "dip_alloc" ? Math.min(raw, dipCap) : raw;
     const div = document.createElement("div");
     div.className = "dna-item";
     div.innerHTML = `<span>${GENOME_LABELS[k] || k}</span><strong>${typeof v === "number" ? (Number.isInteger(v) ? v : v.toFixed(2)) : v}</strong>`;
@@ -989,7 +991,7 @@ function renderResearchLab() {
   const isTradeOnly = clk.mode === "TRADE_ONLY";
   if (badge) {
     badge.className = `badge-pill ${isTradeOnly ? "v-kept" : "v-promoted"}`;
-    badge.textContent = isTradeOnly ? "🟢 TRADE_ONLY (장중 연구정지)" : "🟣 RESEARCH_LOOP (장외·주말 자율연구)";
+    badge.textContent = isTradeOnly ? "🟢 TRADE_ONLY (장중 연구정지)" : "🟣 장외 (수동 연구 가능)";
   }
   if (desc && clk.reason) {
     desc.textContent = `${clk.reason} · ${clk.kst_iso || ""} · ${clk.next_transition_hint || ""}`;
@@ -1024,9 +1026,9 @@ function renderResearchLab() {
       <span class="k-sub">${topArm ? `UCB1 ${topArm.ucb_score.toFixed(2)} · 탐색 ${topArm.trials}회` : ""}</span>
     </div>
     <div class="kpi-box">
-      <span class="k-lbl">자동 연구 스케줄</span>
-      <span class="k-val" style="font-size:0.95rem">평일 장외 · 주말 4h</span>
-      <span class="k-sub">LSE·NY 장중 자동 정지 (유지비 $0)</span>
+      <span class="k-lbl">자동 승격</span>
+      <span class="k-val" style="font-size:0.95rem">중단 · 수동 실행만</span>
+      <span class="k-sub">OOS 반복 조회 편향 방지, Champion 고정</span>
     </div>
   `;
 

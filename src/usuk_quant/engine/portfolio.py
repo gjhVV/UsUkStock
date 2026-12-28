@@ -6,7 +6,7 @@ Builds three institutional portfolios on top of the individually evolved AI sign
 3. Master US+UK AI Rotation Portfolio (all 5 ETFs, volatility-parity + momentum tilted)
 
 When Risk-Off hits across markets, unallocated capital automatically parks in BIL (T-Bills).
-All weights are strictly causal (applied on T+1) with realistic per-market transaction costs.
+All weights are strictly causal (signal at close T, filled at open T+1) with realistic per-market transaction costs.
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ import numpy as np
 import pandas as pd
 
 from usuk_quant.config import AssetSpec
-from usuk_quant.engine.backtester import BacktestResult, compute_performance_metrics
+from usuk_quant.engine.backtester import BacktestResult, compute_performance_metrics, split_session_returns
 
 
 def build_multi_asset_portfolio(
@@ -56,6 +56,9 @@ def build_multi_asset_portfolio(
 
     k = len(asset_specs)
     a_rets = np.zeros((n, k), dtype=float)
+    overnight = np.zeros((n, k), dtype=float)
+    intraday = np.zeros((n, k), dtype=float)
+    is_open = np.zeros((n, k), dtype=bool)
     raw_weights = np.zeros((n, k), dtype=float)
     mom_scores = np.zeros((n, k), dtype=float)
     inv_lev = np.array([1.0 / max(1.0, a.leverage) for a in asset_specs], dtype=float)
@@ -69,6 +72,12 @@ def build_multi_asset_portfolio(
         w_ser = pd.Series(res.weights, index=res.equity_curve.index).reindex(dt_index).ffill().fillna(0.0)
         m_ser = feat["u_roc20_pct"].reindex(dt_index).ffill().fillna(0.0)
 
+        # On this market's holidays the price is frozen at the last close (zero session returns)
+        o_ser = feat["a_open"].reindex(dt_index).fillna(c_ser)
+        overnight[:, j], intraday[:, j] = split_session_returns(
+            o_ser.to_numpy(dtype=float), c_ser.to_numpy(dtype=float)
+        )
+        is_open[:, j] = dt_index.isin(feat.index)
         a_rets[:, j] = r_ser.to_numpy(dtype=float)
         raw_weights[:, j] = w_ser.to_numpy(dtype=float)
         mom_scores[:, j] = m_ser.to_numpy(dtype=float)
@@ -98,35 +107,34 @@ def build_multi_asset_portfolio(
     # Optional Uncorrelated Gold-Trend Macro Diversifier (GLD > SMA100 & ROC20 > 0 -> GLD, else BIL)
     use_gold = gold_df is not None and not gold_df.empty
     gold_w = np.zeros(n, dtype=float)
-    gold_r = np.zeros(n, dtype=float)
+    gold_on = np.zeros(n, dtype=float)
+    gold_id = np.zeros(n, dtype=float)
     if use_gold:
         g_c = gold_df["close"].sort_index().reindex(dt_index).ffill().bfill()
-        gold_r = g_c.pct_change().fillna(0.0).clip(-0.25, 0.25).to_numpy(dtype=float)
+        g_o = gold_df["open"].sort_index().reindex(dt_index).fillna(g_c)
+        gold_on, gold_id = split_session_returns(g_o.to_numpy(dtype=float), g_c.to_numpy(dtype=float))
         g_sma100 = g_c.rolling(100, min_periods=20).mean()
         g_roc20 = g_c.pct_change(20).fillna(0.0)
         g_up = ((g_c > g_sma100) & (g_roc20 > 0.0)).to_numpy(dtype=bool)
         idle_target = np.clip(1.0 - np.sum(port_w, axis=1), 0.0, 1.0)
         gold_w = np.where(g_up, idle_target, 0.0)
 
-    # Strict T+1 execution
+    # Strict T+1 execution: fill at the next open; orders wait while that asset's own market is closed
     exec_w = np.vstack([np.zeros((1, k)), port_w[:-1]])
+    exec_w = pd.DataFrame(exec_w).where(is_open).ffill().fillna(0.0).to_numpy()
     prev_exec_w = np.vstack([np.zeros((1, k)), exec_w[:-1]])
     dw = np.abs(exec_w - prev_exec_w)
     daily_cost = np.sum(dw * cost_rates[None, :], axis=1)
 
-    exec_gold_w = np.concatenate(([0.0], gold_w[:-1])) if use_gold else np.zeros(n, dtype=float)
-    gold_cost = np.abs(np.diff(exec_gold_w, prepend=0.0)) * 0.001 if use_gold else np.zeros(n, dtype=float)
+    exec_gold_w = np.concatenate(([0.0], gold_w[:-1]))
+    prev_gold_w = np.concatenate(([0.0], exec_gold_w[:-1]))
+    gold_cost = np.abs(exec_gold_w - prev_gold_w) * 0.001
 
-    total_invested = np.clip(np.sum(exec_w, axis=1) + exec_gold_w, 0.0, 1.0)
-    cash_w = np.clip(1.0 - total_invested, 0.0, 1.0)
-    strat_ret = (
-        np.sum(exec_w * a_rets, axis=1)
-        + exec_gold_w * gold_r
-        + cash_w * cash_r
-        - daily_cost
-        - gold_cost
-    )
-    pure_cash_ret = np.sum(exec_w * a_rets, axis=1) + exec_gold_w * gold_r - daily_cost - gold_cost
+    total_invested = np.sum(exec_w, axis=1) + exec_gold_w
+    overnight_ret = np.sum(prev_exec_w * overnight, axis=1) + prev_gold_w * gold_on
+    intraday_ret = np.sum(exec_w * intraday, axis=1) + exec_gold_w * gold_id
+    pure_cash_ret = (1.0 + overnight_ret) * (1.0 + intraday_ret) - 1.0 - daily_cost - gold_cost
+    strat_ret = pure_cash_ret + (1.0 - total_invested) * cash_r
     strat_ret[0] = 0.0
     pure_cash_ret[0] = 0.0
 

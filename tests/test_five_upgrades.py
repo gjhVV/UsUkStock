@@ -82,7 +82,7 @@ def test_separate_inverse_lane_stays_cash_in_bull_and_triggers_in_crash():
 
     raw_data = {
         "QQQ": pd.DataFrame({"close": qqq_c}, index=dates),
-        "SQQQ": pd.DataFrame({"close": sqqq_c}, index=dates),
+        "SQQQ": pd.DataFrame({"open": sqqq_c, "close": sqqq_c}, index=dates),
         "BIL": pd.DataFrame({"close": bil_c}, index=dates),
     }
     macro_df = pd.DataFrame(
