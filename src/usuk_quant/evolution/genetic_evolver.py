@@ -442,6 +442,7 @@ def _multi_fold_is_fitness(
         meta_probs=meta_probs_is,
         leverage=asset.leverage,
         fast_mode=True,
+        dip_cap=asset.dip_weight_cap,
     )
     cost_rate = asset.one_way_cost_bps / 10000.0
     scores = [

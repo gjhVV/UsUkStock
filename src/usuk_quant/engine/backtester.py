@@ -372,6 +372,7 @@ def run_backtest(
         ml_probs=probs_all,
         meta_probs=meta_all,
         leverage=asset.leverage,
+        dip_cap=asset.dip_weight_cap,
     )
 
     s = max(0, int(start_idx))

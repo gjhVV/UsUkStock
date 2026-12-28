@@ -936,7 +936,9 @@ function renderEvolution() {
   // Genome DNA grid
   const dnaGrid = document.getElementById("genome-dna-grid");
   dnaGrid.innerHTML = "";
-  Object.entries(ev.champion_genome || {}).forEach(([k, v]) => {
+  const dipCap = a.spec.dip_weight_cap ?? 1;
+  Object.entries(ev.champion_genome || {}).forEach(([k, raw]) => {
+    const v = k === "dip_alloc" ? Math.min(raw, dipCap) : raw;
     const div = document.createElement("div");
     div.className = "dna-item";
     div.innerHTML = `<span>${GENOME_LABELS[k] || k}</span><strong>${typeof v === "number" ? (Number.isInteger(v) ? v : v.toFixed(2)) : v}</strong>`;

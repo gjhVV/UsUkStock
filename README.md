@@ -32,7 +32,7 @@
 3. **예술적 매수·매도 엔진 (`engine/genome.py`, `engine/backtester.py`)**
    - **장기 추세 히스테리시스(SMA 150/200/220)**: 횡보 휩쏘를 제거하고 하락장 초입 전량 방어.
    - **변동성 드래그 타게팅 & VIX 백워데이션 브레이크**: 3x/4x/5x 복리 훼손 구간에서 비중을 연속 감속.
-   - **낙폭과대 스나이퍼(Dip-Buy Sniper)**: 극단적 투매(`RSI2`·`Z-Score`·`VIX` 진정)에서 V자 반등 포착.
+   - **낙폭과대 스나이퍼(Dip-Buy Sniper)**: 극단적 투매(`RSI2`·`Z-Score`·`VIX` 진정)에서 V자 반등 포착. 반도체 3종목은 비중 30% 상한(`dip_weight_cap`).
    - **과열 분할 익절(Euphoria Trim)**: 급등 과열 구간에서 부분 수익 확정 후 눌림목 재진입.
    - **Chandelier ATR 트레일링 스탑 + 단기 쿨다운 + Freqtrade StoplossGuard**: 연속 손절 방어.
 4. **자가진화 AI 엔진 (`evolution/ml_predictor.py`, `evolution/genetic_evolver.py`)**

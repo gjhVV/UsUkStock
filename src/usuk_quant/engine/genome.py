@@ -240,6 +240,7 @@ def generate_artistic_weights(
     stoploss_guard_max_stops: int = 2,
     stoploss_guard_cooldown: int = 6,
     fast_mode: bool = False,
+    dip_cap: float = 1.0,
 ) -> Tuple[np.ndarray, List[str], List[str], np.ndarray]:
     """Generate strictly causal target weights [0.0..1.0], action tags, Korean reasons, and stop levels.
 
@@ -310,7 +311,7 @@ def generate_artistic_weights(
     euph_z = g.euphoria_z20_th
     euph_r14 = g.euphoria_rsi14_th
     euph_trim = g.euphoria_trim_to
-    dip_alloc = g.dip_alloc
+    dip_alloc = min(g.dip_alloc, dip_cap)
     dip_r2 = g.dip_rsi2_th
     dip_z = g.dip_z20_th
     dip_exit_r2 = g.dip_exit_rsi2
@@ -437,6 +438,7 @@ def generate_artistic_weights(
         # 5. Compute desired target weight
         tag = "TREND_HOLD"
         reason_txt = ""
+        dip_buy = False
         if in_bull_trend:
             vol_ratio = vol_target / v20
             target_w = 1.0 if vol_ratio >= 1.0 else (vol_ratio ** vol_pow)
@@ -605,6 +607,7 @@ def generate_artistic_weights(
             if can_dip:
                 target_w = dip_alloc * (0.65 if (has_ml and mp < 0.38) else 1.0)
                 dip_mode = True
+                dip_buy = True
                 if not fast_mode:
                     tag = "DIP_SNIPER_BUY"
                     reason_txt = f"낙폭과대 스나이퍼 매수 (RSI2={r2:.1f}, Z={zv:+.2f}, VIX고점대비 {voff:+.1f}%)"
@@ -622,15 +625,22 @@ def generate_artistic_weights(
                     reason_txt = f"하락추세 현금방어 (SMA{g.sma_anchor} {d_anc:+.1f}%, VIX={vx:.1f})"
 
         # Extreme Fear + Oversold + VIX Peak-Out Rebound Boost (C_FEAR_BOOST)
-        if fg_floor > 0.05 and target_w < fg_floor and fg_sc <= fg_th and r2 <= 15.0 and voff <= -1.5:
-            target_w = fg_floor
+        fear_w = fg_floor if in_bull_trend else min(fg_floor, dip_cap)
+        if fear_w > 0.05 and target_w < fear_w and fg_sc <= fg_th and r2 <= 15.0 and voff <= -1.5:
+            target_w = fear_w
+            dip_buy = not in_bull_trend
             if not fast_mode:
                 tag = "FEAR_SNIPER_BUY"
                 reason_txt = f"극단공포 반등포착 (F&G={fg_sc:.1f}≤{fg_th:.0f}, RSI2={r2:.1f}, VIX고점대비 {voff:+.1f}%)"
 
-        # 6. Anti-churn rebalance band
+        # 6. Anti-churn rebalance band (never keeps a dip buy above its cap)
         prev_w = cur_w
-        if (target_w == 0.0 and prev_w > 0.0) or (prev_w == 0.0 and target_w >= 0.15) or abs(target_w - prev_w) >= min_reb:
+        if (
+            (target_w == 0.0 and prev_w > 0.0)
+            or (prev_w == 0.0 and target_w >= 0.15)
+            or abs(target_w - prev_w) >= min_reb
+            or (dip_buy and prev_w > dip_cap)
+        ):
             cur_w = round(target_w, 3)
             if cur_w < 0.0:
                 cur_w = 0.0
