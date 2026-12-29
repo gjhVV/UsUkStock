@@ -1,13 +1,8 @@
-"""DST-aware US (NYSE/NASDAQ) + UK (LSE) Market Clock & Trade/Research Mutex.
+"""DST-aware US (NYSE/NASDAQ) + UK (LSE) market clock.
 
-Enforces strict separation between live trading and autonomous AI research:
-- TRADE_ONLY    : Active whenever EITHER London (LSE) OR New York (NYSE/NASDAQ)
-                  is in regular session or within pre/post-market safety buffer.
-                  Heavy evolution / research loops MUST pause so 100% focus stays
-                  on frozen Champion execution and risk monitoring.
-- RESEARCH_LOOP : Active during off-hours (after US close until LSE pre-market),
-                  full weekends (Fri post-close -> Mon pre-open), and
-                  shared market holidays.
+`mode` is "TRADE_ONLY" while either regular session (plus its safety buffer) is running and
+"RESEARCH_LOOP" otherwise. The names date from the retired research loop (docs/DECISIONS.md #14);
+they are kept for the dashboard and no longer block anything.
 
 Session hours, holidays and early closes come from `exchange_calendars`.
 """
@@ -42,7 +37,6 @@ class MarketClockStatus:
     ny_local: str
     london_local: str
     reason: str
-    next_transition_hint: str
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -78,17 +72,14 @@ def get_market_clock_status(now_utc: Optional[datetime] = None) -> MarketClockSt
             active.append("미국 NYSE/NASDAQ")
         mode = "TRADE_ONLY"
         research_allowed = False
-        reason = f"{' · '.join(active)} 정규장(동결 버퍼 포함) 진행 중 — 연구 엔진 정지, 매매 100% 집중"
-        hint = "미국 정규장 마감(16:15 NY) 이후 자동으로 RESEARCH_LOOP 전환"
+        reason = f"{' · '.join(active)} 정규장(개장 전·마감 후 15분 안팎 포함) 진행 중"
     else:
         mode = "RESEARCH_LOOP"
         research_allowed = True
         if ny_dt.weekday() >= 5 and ldn_dt.weekday() >= 5:
-            reason = "주말 양 시장 휴장 — 수동 연구 실행 가능 (자동 승격 중단)"
-            hint = "월요일 LSE 개장 15분 전(07:45 London)부터 수동 연구 차단"
+            reason = "주말 양 시장 휴장"
         else:
-            reason = "미국·영국 양 시장 장외 시간 — 수동 연구 실행 가능 (자동 승격 중단)"
-            hint = "다음 LSE 개장 15분 전(07:45 London) 자동 TRADE_ONLY 전환"
+            reason = "미국·영국 양 시장 장외 시간"
 
     return MarketClockStatus(
         mode=mode,
@@ -100,5 +91,4 @@ def get_market_clock_status(now_utc: Optional[datetime] = None) -> MarketClockSt
         ny_local=ny_dt.strftime("%Y-%m-%d %H:%M %Z"),
         london_local=ldn_dt.strftime("%Y-%m-%d %H:%M %Z"),
         reason=reason,
-        next_transition_hint=hint,
     )

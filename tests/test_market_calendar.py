@@ -37,3 +37,10 @@ def test_market_clock_keeps_its_safety_buffer_around_the_session():
     assert get_market_clock_status(_utc(2026, 12, 29, 7, 50)).uk_open       # 개장 10분 전
     assert get_market_clock_status(_utc(2026, 12, 29, 21, 10)).us_open      # 마감 10분 후
     assert not get_market_clock_status(_utc(2026, 12, 29, 21, 20)).us_open
+
+
+@pytest.mark.parametrize("now", [_utc(2026, 12, 29, 10, 0), _utc(2026, 12, 29, 3, 0), _utc(2026, 12, 26, 14, 0)])
+def test_market_clock_text_reports_market_state_only(now):
+    # 연구 세션이 없어졌으므로 연구를 막거나 허용한다는 안내가 나오면 안 된다 (DECISIONS 14번)
+    text = str(get_market_clock_status(now).to_dict().get("next_transition_hint", "")) + get_market_clock_status(now).reason
+    assert "연구" not in text and "TRADE_ONLY" not in text
