@@ -11,11 +11,12 @@ from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
 import pandas as pd
 
-from usuk_quant.config import DATA_DIR, EVOLUTION_POLICY, TARGET_ASSETS, AssetSpec
+from usuk_quant.config import ASSET_BY_KEY, DATA_DIR, EVOLUTION_POLICY, TARGET_ASSETS, AssetSpec
 from usuk_quant.data.fetcher import fetch_all_market_data
 from usuk_quant.data.synthetic import build_all_extended_datasets
 from usuk_quant.engine.backtester import BacktestResult, compute_trigger_quality_audit, run_backtest
 from usuk_quant.engine.committee import build_committee_brief
+from usuk_quant.engine.benchmarks import run_tqqq_benchmarks
 from usuk_quant.engine.genome import StrategyGenome, default_genome_for_leverage
 from usuk_quant.engine.inverse_lane import run_separate_inverse_lane
 from usuk_quant.engine.portfolio import build_multi_asset_portfolio
@@ -442,6 +443,24 @@ def run_full_pipeline(
 
     ledger_rows = record_daily_signals(today_signals)
     forward_live = evaluate_forward_live_track_record(raw_data)
+
+    # Yardsticks for the TQQQ champion on its own full and OOS windows
+    tqqq_full = extended_results["TQQQ"]
+    tqqq_cost = ASSET_BY_KEY["TQQQ"].one_way_cost_bps / 10000.0
+    tqqq_feat = features_by_key["TQQQ"]
+    benchmarks = {
+        "as_of": tqqq_feat.index[-1].strftime("%Y-%m-%d"),
+        "sma200_position": "TQQQ" if float(tqqq_feat["u_dist_sma200_pct"].iloc[-1]) > 0.0 else "CASH",
+    }
+    for span, start, champ in (
+        ("full", tqqq_full.equity_curve.index[0], tqqq_full.metrics),
+        ("oos", pd.Timestamp(outcomes_by_key["TQQQ"].oos_split_date), outcomes_by_key["TQQQ"].champion_oos_metrics),
+    ):
+        benchmarks[span] = {
+            "start_date": start.strftime("%Y-%m-%d"),
+            "champion": {k: champ[k] for k in ("total_return_pct", "cagr_pct", "mdd_pct", "sharpe")},
+            **run_tqqq_benchmarks(tqqq_feat, start, tqqq_cost),
+        }
     evo_summary = {
         "market_date": market_date,
         "mode": "EVOLVE" if evolve else "DAILY_SIGNAL",
@@ -502,6 +521,7 @@ def run_full_pipeline(
         "inverse_lane": inverse_lane,
         "ops_report": ops_report,
         "forward_live": forward_live,
+        "benchmarks": benchmarks,
         "research_lab": research_lab,
         "evolution_history": evo_history[-30:][::-1],
         "signal_ledger_tail": ledger_rows[-50:][::-1],

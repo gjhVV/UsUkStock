@@ -226,6 +226,7 @@ function renderUnifiedEvolutionLab() {
 function renderAll() {
   renderMacroAndHero();
   renderCommandCards();
+  renderBenchmarks();
   renderScorecard();
   buildAssetPills();
   renderAudit();
@@ -399,6 +400,51 @@ function renderCommandCards() {
 
     (spec.market === "US" ? usWrap : ukWrap).appendChild(card);
   });
+}
+
+function renderBenchmarks() {
+  const b = STATE.snapshot.benchmarks;
+  document.getElementById("benchmark-card").style.display = b ? "" : "none";
+  if (!b) return;
+
+  const live = STATE.snapshot.forward_live.tqqq_benchmarks;
+  const badge = document.getElementById("bench-badge");
+  if (live) {
+    const lead = live.champion_pct - live.sma200_pct;
+    badge.textContent = `실시간 ${live.graded_days}일 · 200일선 대비 ${fmtPct(lead, 2)}p`;
+  } else {
+    badge.textContent = "실시간 채점 대기 중";
+  }
+  document.getElementById("bench-live-head").textContent = live ? `실시간 누적 (${live.since}~)` : "실시간 누적";
+  document.getElementById("bench-desc").textContent =
+    `세 전략 모두 같은 기간으로 비교 · OOS ${b.oos.start_date}~ · 전체 ${b.full.start_date}~ · ` +
+    "OOS는 챔피언을 고를 때 이미 본 구간이라 챔피언에 유리하고, 실시간은 몇 달치로는 우열을 가리기 어렵습니다.";
+
+  const champW = STATE.snapshot.assets.TQQQ.live_signal.target_weight_pct;
+  const rows = [
+    ["champion", "TQQQ 챔피언 (AI 전략)", `TQQQ ${champW.toFixed(0)}%`],
+    ["sma200", "TQQQ 200일선 (QQQ가 200일선 위일 때만 보유)", b.sma200_position === "TQQQ" ? "TQQQ 100%" : "현금 (BIL)"],
+    ["qqq", "QQQ 보유 (1배)", "QQQ 100%"],
+  ];
+  document.querySelector("#bench-table tbody").innerHTML = rows
+    .map(([key, name, position]) => {
+      const oos = b.oos[key];
+      const full = b.full[key];
+      const liveCell = live
+        ? `<td class="num ${clsSign(live[`${key}_pct`])}"><strong>${fmtPct(live[`${key}_pct`], 2)}</strong></td>`
+        : `<td class="num muted">—</td>`;
+      return `<tr>
+        <td><strong>${name}</strong></td>
+        <td>${position}</td>
+        ${liveCell}
+        <td class="num ${clsSign(oos.cagr_pct)}"><strong>${fmtPct(oos.cagr_pct, 1)}</strong></td>
+        <td class="num neg">${fmtPct(oos.mdd_pct, 1, false)}</td>
+        <td class="num">${oos.sharpe.toFixed(2)}</td>
+        <td class="num ${clsSign(full.cagr_pct)}">${fmtPct(full.cagr_pct, 1)}</td>
+        <td class="num neg">${fmtPct(full.mdd_pct, 1, false)}</td>
+      </tr>`;
+    })
+    .join("");
 }
 
 function renderScorecard() {
