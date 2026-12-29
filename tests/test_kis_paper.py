@@ -174,3 +174,10 @@ def test_no_orders_are_sent_while_the_us_market_is_closed(tmp_path: Path):
     # 건너뛴 주문은 다음 장중 실행에서 그대로 나간다
     assert _run_live(tmp_path, client, OPEN)["orders"][0]["status"] == "SUBMITTED_KIS_VTS"
     assert len(client.sent) == 1
+
+
+def test_no_orders_are_sent_on_a_us_holiday(tmp_path: Path):
+    client = _FakeVTS(100000.0, {})
+    res = _run_live(tmp_path, client, datetime(2027, 1, 18, 15, 0, tzinfo=timezone.utc))
+    assert client.sent == []
+    assert res["orders"][0]["status"] == "SKIPPED_MARKET_CLOSED"

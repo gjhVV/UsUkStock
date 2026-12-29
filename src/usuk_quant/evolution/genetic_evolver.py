@@ -12,7 +12,8 @@ How AI Self-Evolution works without curve-fitting:
    - Evolves via tournament selection, arithmetic/uniform crossover, and adaptive Gaussian mutation.
 3. Strict Promotion Guardrail (Champion vs Challenger):
    - Only promotes the Challenger to `ACTIVE` Champion if it satisfies OOS robustness rules
-     and beats BOTH Buy & Hold (on Calmar/Sharpe/Return) AND the Incumbent Champion on OOS!
+     and beats Buy & Hold, the plain SMA200 rule (Sharpe and Calmar) AND the Incumbent Champion on OOS.
+   - The In-Sample search itself must also have a low Probability of Backtest Overfitting (PBO).
 """
 
 from __future__ import annotations
@@ -29,6 +30,7 @@ import pandas as pd
 
 from usuk_quant.config import DATA_DIR, EVOLUTION_POLICY, AssetSpec
 from usuk_quant.engine.backtester import fast_eval_score, next_open_returns, run_backtest, split_session_returns
+from usuk_quant.engine.benchmarks import run_tqqq_benchmarks
 from usuk_quant.engine.genome import StrategyGenome, default_genome_for_leverage
 
 CHAMPIONS_PATH = DATA_DIR / "champions.json"
@@ -479,6 +481,35 @@ def _oos_composite_score(metrics: Dict[str, Any]) -> float:
     return float(1.4 * min(calmar, 4.0) + 0.9 * min(sharpe, 3.0) + 0.025 * cagr + 0.020 * alpha - mdd_pen)
 
 
+def _search_pbo(
+    feat_is: pd.DataFrame,
+    asset: AssetSpec,
+    genomes: List[StrategyGenome],
+    ml_probs_is: Optional[np.ndarray],
+    meta_probs_is: Optional[np.ndarray],
+    warmup: int,
+) -> float:
+    """Probability that the best in-sample genome of this search lands below the median out of sample (CSCV)."""
+    from purgedcv import probability_of_backtest_overfitting
+
+    from usuk_quant.engine.genome import generate_artistic_weights
+
+    overnight, intraday = split_session_returns(
+        feat_is["a_open"].to_numpy(dtype=float), feat_is["a_close"].to_numpy(dtype=float)
+    )
+    cash = feat_is["cash_ret1"].to_numpy(dtype=float)
+    distinct = {json.dumps(g.to_dict(), sort_keys=True): g for g in genomes}.values()
+    excess = []
+    for g in distinct:
+        w = generate_artistic_weights(
+            feat_is, genome=g, ml_probs=ml_probs_is, meta_probs=meta_probs_is,
+            leverage=asset.leverage, fast_mode=True, dip_cap=asset.dip_weight_cap,
+        )[0]
+        net, _ = next_open_returns(w, overnight, intraday, cash, asset.one_way_cost_bps / 10000.0)
+        excess.append((net - cash)[warmup:])
+    return float(probability_of_backtest_overfitting(np.array(excess), n_splits=12).pbo)
+
+
 def evolve_asset_strategy(
     feat: pd.DataFrame,
     asset: AssetSpec,
@@ -559,7 +590,9 @@ def evolve_asset_strategy(
     ml_probs_is = ml_probs[:is_end] if (ml_probs is not None and len(ml_probs) >= is_end) else None
     meta_probs_is = meta_probs[:is_end] if (meta_probs is not None and len(meta_probs) >= is_end) else None
 
+    tried: List[StrategyGenome] = []
     for gen in range(generations):
+        tried.extend(pop)
         evals = [
             (*_multi_fold_is_fitness(feat_is, overnight_is, intraday_is, c_ret_is, asset, g, ml_probs_is, meta_probs_is, folds), g)
             for g in pop
@@ -640,12 +673,20 @@ def evolve_asset_strategy(
         chall_m["calmar"] >= chall_m["bh_calmar"]
         or chall_m["cagr_pct"] > chall_m["bh_cagr_pct"]
     )
+    sma_m = run_tqqq_benchmarks(feat, feat.index[is_end], asset.one_way_cost_bps / 10000.0)["sma200"]
+    beats_sma200 = chall_m["sharpe"] > sma_m["sharpe"] and chall_m["calmar"] > sma_m["calmar"]
     enough_trades = chall_m["trade_count"] >= min_trades and chall_m["exposure_pct"] >= 15.0
     beats_deflated_hurdle = (
         (chall_score >= champ_score + min_delta and chall_m["calmar"] >= champ_m["calmar"] + (min_delta * 0.5))
         if min_calmar_delta_override is not None and incumbent is not None
         else (chall_score >= champ_score + min_delta)
     )
+
+    wins_oos = beats_deflated_hurdle or (incumbent is None and chall_score >= champ_score)
+    max_pbo = float(EVOLUTION_POLICY["promotion_max_pbo"])
+    pbo = 0.0
+    if enough_trades and beats_bh and beats_sma200 and wins_oos:
+        pbo = _search_pbo(feat_is, asset, tried, ml_probs_is, meta_probs_is, warmup)
 
     if not enough_trades:
         verdict = "REJECTED_GUARDRAIL"
@@ -663,10 +704,23 @@ def evolve_asset_strategy(
         )
         final_champ = baseline_champ
         final_champ_m = champ_m
-    elif beats_deflated_hurdle or (incumbent is None and chall_score >= champ_score):
+    elif not beats_sma200:
+        verdict = "REJECTED_GUARDRAIL"
+        reason = (
+            f"Challenger OOS(Sharpe {chall_m['sharpe']:.2f}, Calmar {chall_m['calmar']:.2f})가 단순 200일선 규칙"
+            f"(Sharpe {sma_m['sharpe']:.2f}, Calmar {sma_m['calmar']:.2f})을 Sharpe와 Calmar 모두에서 이기지 못해 승격 보류"
+        )
+        final_champ = baseline_champ
+        final_champ_m = champ_m
+    elif wins_oos and not pbo <= max_pbo:
+        verdict = "REJECTED_GUARDRAIL"
+        reason = f"이번 탐색의 과최적화 확률(PBO) {pbo:.0%}가 한도 {max_pbo:.0%}를 넘어 승격 보류"
+        final_champ = baseline_champ
+        final_champ_m = champ_m
+    elif wins_oos:
         verdict = "PROMOTED"
         reason = (
-            f"OOS 검증 통과 및 승격(허들 +{min_delta:.3f})! Challenger(CAGR {chall_m['cagr_pct']:+.1f}%, MDD {chall_m['mdd_pct']:.1f}%, "
+            f"OOS 검증 통과 및 승격(허들 +{min_delta:.3f}, PBO {pbo:.0%})! Challenger(CAGR {chall_m['cagr_pct']:+.1f}%, MDD {chall_m['mdd_pct']:.1f}%, "
             f"Calmar {chall_m['calmar']:.2f}) > 기존 Champion(CAGR {champ_m['cagr_pct']:+.1f}%, Calmar {champ_m['calmar']:.2f}) "
             f"& B&H(CAGR {chall_m['bh_cagr_pct']:+.1f}%, MDD {chall_m['bh_mdd_pct']:.1f}%)"
         )

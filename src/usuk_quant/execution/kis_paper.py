@@ -15,14 +15,14 @@ import json
 import math
 import os
 from dataclasses import asdict, dataclass
-from datetime import datetime, time, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 import requests
 
 from usuk_quant.config import DATA_DIR
-from usuk_quant.scheduler.market_clock import FIXED_HOLIDAYS_US, TZ_NEW_YORK, _is_in_window
+from usuk_quant.scheduler.market_clock import is_market_open
 
 VTS_BASE_URL = "https://openapivts.koreainvestment.com:29443"
 DEFAULT_LEDGER_PATH = DATA_DIR / "kis_paper_ledger.json"
@@ -431,8 +431,7 @@ def execute_paper_plan(
                 tkr = a["live_signal"]["ticker"]
                 holdings[k] = int(vts_holdings_by_ticker.get(tkr, 0))
 
-    ny_now = (now_utc or datetime.now(timezone.utc)).astimezone(TZ_NEW_YORK)
-    us_market_open = _is_in_window(ny_now, time(9, 30), time(16, 0), FIXED_HOLIDAYS_US)
+    us_market_open = is_market_open("XNYS", now_utc or datetime.now(timezone.utc))
 
     mode_tag = "VTS" if use_live_vts else "DRY"
     plan = build_rebalance_plan(snapshot, holdings, cash_usd, pol)

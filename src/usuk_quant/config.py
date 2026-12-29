@@ -177,4 +177,5 @@ EVOLUTION_POLICY = {
     "ga_generations": 10,
     "ga_elite_count": 4,
     "promotion_min_calmar_delta": 0.02, # Challenger must beat incumbent Champion meaningfully
+    "promotion_max_pbo": 0.20,         # Max Probability of Backtest Overfitting of the in-sample search
 }
