@@ -1063,13 +1063,13 @@ function renderResearchLab() {
   if (!lab || !kpiWrap || !armBody) return;
 
   const clk = lab.market_clock || {};
-  const isTradeOnly = clk.mode === "TRADE_ONLY";
+  const isMarketOpen = Boolean(clk.uk_open || clk.us_open) || clk.mode === "TRADE_ONLY";
   if (badge) {
-    badge.className = `badge-pill ${isTradeOnly ? "v-kept" : "v-promoted"}`;
-    badge.textContent = isTradeOnly ? "🟢 TRADE_ONLY (장중 연구정지)" : "🟣 장외 (수동 연구 가능)";
+    badge.className = `badge-pill ${isMarketOpen ? "v-kept" : "v-promoted"}`;
+    badge.textContent = isMarketOpen ? "🟢 장중" : "🟣 장외";
   }
   if (desc && clk.reason) {
-    desc.textContent = `${clk.reason} · ${clk.kst_iso || ""} · ${clk.next_transition_hint || ""}`;
+    desc.textContent = [clk.reason, clk.kst_iso, clk.next_transition_hint].filter(Boolean).join(" · ");
   }
 
   const arms = lab.arm_leaderboard || [];
