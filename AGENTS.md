@@ -1,8 +1,9 @@
-# AGENTS.md — UsUkStock (Antigravity × Codex)
+# AGENTS.md — UsUkStock (Antigravity × Claude Code)
 
 ## Collaboration Model
-- **Antigravity**: 시스템 아키텍처 설계, GitHub Pages 대시보드(`index.html`, `assets/`), 스펙 정리, 통합 PR 검수 및 워크플로우 운영
-- **Codex**: 백엔드 퀀트 엔진(`src/usuk_quant/`), 신규 전략/헷지 실험, 알림·브로커 연동, 단위/계약 테스트(`tests/`) 작성 및 독립 코드 리뷰
+- **Antigravity**: 시스템 아키텍처 설계, GitHub Pages 대시보드(`index.html`, `assets/`), 협업·스펙 문서 정리, 통합 PR 검수·머지 및 GitHub Actions 워크플로우 운영
+- **Claude Code**: 백엔드 퀀트 엔진(`src/usuk_quant/`), 백테스트·실행 엄밀성 검증, 브로커·거래소 달력 연동, 단위/계약 테스트(`tests/`) 작성 및 독립 코드 리뷰
+- 공통 원칙: 착수 전 [`docs/COLLAB_TASKS.md`](docs/COLLAB_TASKS.md)와 `gh pr list`를 확인해 파일 충돌과 중복 작업을 방지한다.
 
 ## Engineering Discipline (`agent-skills` × `ponytail` × `superpowers` × `mattpocock` × `deepseek-harness`)
 1. **Lifecycle**: `DEFINE` (스펙·`docs/DECISIONS.md` 확인) → `PLAN` (수정 범위 최소화) → `BUILD` (가장 작은 완전한 변경) → `VERIFY` (`py_compile` + `pytest -v`) → `SHIP` (PR).
@@ -16,8 +17,12 @@
    - 전략·아키텍처 변경 전 [`docs/DECISIONS.md`](docs/DECISIONS.md)의 `Rejected` 목록을 먼저 확인해 이미 실패한 실험을 반복하지 않는다.
 
 ## Workflow Rules
-- `main` 브랜치에 직접 push하지 말고 반드시 `feat/codex-<작업명>` 또는 `fix/codex-<작업명>` 브랜치를 만들어 PR로 올릴 것
+- `main` 브랜치에 직접 push하지 말고 반드시 PR 브랜치를 만들어 올릴 것:
+  - Antigravity: `feat/antigravity-<작업명>`, `fix/antigravity-<작업명>`, `chore/antigravity-<작업명>`
+  - Claude Code: `claude/<세션명>` 또는 `feat/claude-<작업명>`, `fix/claude-<작업명>`
+- 작업 시작 전 `git fetch origin`으로 최신 `origin/main`을 동기화하고, `gh pr list`로 상대 에이전트가 수정 중인 파일과 겹치지 않는지 확인할 것
 - 한 에이전트가 작업 중인 브랜치/폴더를 다른 에이전트가 동시에 수정하지 말 것
+- 코드·문서 PR에는 불가피한 경우가 아니면 자동 생성 데이터(`data/dashboard_snapshot.json`, `data/champions.json`, `data/*.jsonl`)를 포함하지 말 것 (일간 워크플로우가 갱신)
 - PR 본문은 `.github/pull_request_template.md` 양식에 맞춰 3~5줄로 간결하게 작성할 것
 - 임시 파일, 캐시(`data/cache/`, `__pycache__/`, `.pytest_cache/`, `*.log`)는 절대 커밋하지 말 것
 
