@@ -303,20 +303,20 @@
     <section id="tab-evolution" class="tab-panel">
       <div class="studio-toolbar card" style="margin-bottom: 18px;">
         <div class="seg-control" id="evo-subview-toggle">
-          <button class="seg-btn is-active" data-subview="research">🧠 연구 기록 &amp; UCB1 메모리</button>
-          <button class="seg-btn" data-subview="dna">🔬 종목별 Champion DNA &amp; ML</button>
+          <button class="seg-btn is-active" data-subview="research">📜 과거 연구 아카이브 (구 유전 탐색)</button>
+          <button class="seg-btn" data-subview="dna">🔬 종목별 Champion 파라미터 &amp; ML</button>
         </div>
         <div class="toolbar-right">
           <span id="rlab-mode-badge" class="badge-pill v-promoted">모드 확인 중...</span>
         </div>
       </div>
 
-      <!-- SUB-VIEW A: 24/7 Autonomous Research & UCB1 Self-Learning -->
+      <!-- SUB-VIEW A: Read-Only Retired Research Archive & Current Fixed-Grid Gate -->
       <div id="evo-subview-research">
         <div class="section-head" style="margin-top:0;">
           <div>
-            <h2>🧠 통합 진화 · 연구실 (MarketClock × UCB1 × Deflated OOS)</h2>
-            <p class="section-desc" id="rlab-clock-desc">영국 LSE · 미국 정규장 중 연구 엔진 100% 정지(TRADE_ONLY) · 자동 탐색·승격 중단, 수동 실행만 가능</p>
+            <h2>📜 과거 연구 아카이브 &amp; 현행 고정 격자 관문 (27조합)</h2>
+            <p class="section-desc" id="rlab-clock-desc">현행 탐색은 27조합 고정 격자(반도체 18조합) · 자동 탐색·승격 중단, 수동 실행만 가능</p>
           </div>
         </div>
 
@@ -326,8 +326,8 @@
           <div class="card chart-card">
             <div class="panel-header">
               <div>
-                <h3>UCB1 연구 전략(Arm) 자가학습 점수 분포</h3>
-                <p class="muted-sm">과거 OOS Calmar 개선 실적이 높은 전략 블록에 다음 탐색 예산을 자동 집중</p>
+                <h3>구 연구 블록(Arm) 과거 탐색 점수 분포 (아카이브)</h3>
+                <p class="muted-sm">폐기된 유전 탐색 시기의 블록별 과거 기록입니다 (현행: 27조합 고정 격자, DECISIONS #14)</p>
               </div>
             </div>
             <div class="chart-box"><canvas id="chart-rlab-arms"></canvas></div>
@@ -373,8 +373,8 @@
           <div class="card panel-block">
             <div class="panel-header">
               <div>
-                <h3>종목별 탐색 현황 &amp; 현행 승격 관문 (PBO ≤ 20% · 200일선)</h3>
-                <p class="muted-sm">Champion은 고정 운용 중이며, 수동 진화 시 OOS 200일선(Sharpe·Calmar) 상회와 탐색 PBO ≤ 20%를 모두 통과해야 승격됩니다</p>
+                <h3>종목별 Champion 현황 &amp; 현행 승격 관문 (27조합 고정 격자)</h3>
+                <p class="muted-sm">Champion은 고정 운용 중이며, 수동 탐색 시 고정 격자(27조합 · 반도체 18조합) 후보가 OOS 200일선(Sharpe·Calmar) 상회와 PBO ≤ 20%를 모두 통과해야 승격됩니다</p>
               </div>
             </div>
             <div class="table-wrap">
@@ -384,9 +384,9 @@
                     <th>종목</th>
                     <th class="num">활성 Ver</th>
                     <th class="num">현재 OOS</th>
-                    <th class="num">누적 실험</th>
-                    <th class="num">승격 허들</th>
-                    <th>다음 추천 Arm (UCB1)</th>
+                    <th class="num">과거 실험</th>
+                    <th class="num">구 허들</th>
+                    <th>과거 기록 Arm (구 기준)</th>
                   </tr>
                 </thead>
                 <tbody></tbody>
@@ -398,20 +398,20 @@
         <div class="card panel-block" style="margin-top: 20px;">
           <div class="panel-header">
             <div>
-              <h3>UCB1 연구 전략(Arm)별 학습 랭킹</h3>
-              <p class="muted-sm">7개 응집 연구 블록별 누적 탐색 횟수, OOS 개선율, 평균 ΔCalmar 및 승격 횟수</p>
+              <h3>과거 연구 블록(Arm)별 아카이브 요약</h3>
+              <p class="muted-sm">폐기된 7개 유전 탐색 블록의 과거 탐색 횟수, OOS 개선율, 평균 ΔCalmar 및 승격 이력</p>
             </div>
           </div>
           <div class="table-wrap">
             <table class="data-table compact" id="rlab-arm-table">
               <thead>
                 <tr>
-                  <th>연구 전략 (Arm)</th>
+                  <th>구 연구 블록 (Arm)</th>
                   <th class="num">탐색 수</th>
                   <th class="num">OOS 개선율</th>
                   <th class="num">평균 ΔCalmar</th>
                   <th class="num">승격</th>
-                  <th class="num">UCB1 점수</th>
+                  <th class="num">과거 UCB1 점수</th>
                 </tr>
               </thead>
               <tbody></tbody>
@@ -422,8 +422,8 @@
         <div class="card panel-block" style="margin-top: 20px;">
           <div class="panel-header">
             <div>
-              <h3>전체 연구 실험 원장 (research_memory.jsonl)</h3>
-              <p class="muted-sm">예약 자동 탐색·승격은 중단됨(DECISIONS #9) · 과거 로그 및 수동 실행 기록</p>
+              <h3>과거 유전 탐색 원장 (research_memory.jsonl · 읽기 전용 아카이브)</h3>
+              <p class="muted-sm">고정 격자 탐색 전환(DECISIONS #14)으로 신규 기록은 중단되었으며 과거 실험 이력만 보존됩니다</p>
             </div>
             <div class="toolbar-right" style="gap:8px;">
               <div class="seg-control" id="rlab-asset-filter">
@@ -478,11 +478,16 @@
           <div class="card chart-card">
             <div class="panel-header">
               <div>
-                <h3>세대별 유전 진화 적합도 곡선 (Multi-Fold In-Sample)</h3>
-                <p class="muted-sm">3개 시간순 하위 폴드 평균 + 최악 폴드 방어 점수로 과적합 없이 진화</p>
+                <h3>탐색 방식 안내 · 구 유전 진화 곡선 (아카이브)</h3>
+                <p class="muted-sm">현행 탐색은 27조합 고정 격자(반도체 18조합)이며 세대 곡선을 생성하지 않습니다</p>
               </div>
             </div>
-            <div class="chart-box"><canvas id="chart-generation"></canvas></div>
+            <div class="chart-box">
+              <p id="generation-empty-note" class="muted-sm" style="display:none;padding:36px 12px;text-align:center;">
+                고정 격자 탐색(27조합 · 반도체 18조합)은 세대별 반복이 없어 곡선 데이터가 비어 있습니다. (구 Champion만 과거 유전 진화 아카이브 곡선을 표시)
+              </p>
+              <canvas id="chart-generation"></canvas>
+            </div>
           </div>
 
           <div class="card chart-card">
@@ -500,8 +505,8 @@
           <div class="card panel-block">
             <div class="panel-header">
               <div>
-                <h3>활성 Champion 전략 유전자 (Genome DNA)</h3>
-                <p class="muted-sm">OOS 가드레일을 통과해 현재 실전 시그널을 생성 중인 최적 파라미터</p>
+                <h3>활성 Champion 전략 파라미터</h3>
+                <p class="muted-sm">현재 실전 시그널을 생성 중인 고정 Champion 파라미터 (신규 승격은 27조합 고정 격자 + 200일선 + PBO ≤ 20% 관문 적용)</p>
               </div>
             </div>
             <div id="genome-dna-grid" class="dna-grid"></div>
@@ -679,7 +684,7 @@
             <li><strong>영국 ETP 시가 품질 유의 (DECISIONS #13):</strong> <code>QQQ5.L</code>(2022-12~2024-08)과 <code>SMH3.L</code>(2021-12~2024-04)은 런던 체결가가 아닌 평가액으로 보이는 날이 많습니다. 2025년 이후 성과를 우선해서 보세요.</li>
             <li><strong>현실적 거래비용 차감:</strong> 비중 변화량 <code>|Δw|</code>마다 미국장 편도 <strong>10bp</strong>(왕복 0.20%), 영국 LSE 편도 <strong>25bp</strong>(왕복 0.50%) 수수료·스프레드를 실시간 차감합니다.</li>
             <li><strong>Purged Walk-Forward ML:</strong> 20거래일 전방 라벨과 동일한 <strong>20거래일 엠바고(Embargo)</strong>를 적용해 미래 정보 누수를 원천 봉쇄하며, OOS Brier ≤ 0.25·AUC ≥ 0.515 미달 시 자동 <code>SHADOW</code> 강등됩니다.</li>
-            <li><strong>Champion vs Challenger 승격 가드레일:</strong> 유전 진화는 초기 70% 구간(3개 시간순 하위 폴드)에서만 수행되며, 최근 30% 미학습 OOS에서 단순 보유 및 기존 Champion을 모두 이겨야만 승격됩니다.</li>
+            <li><strong>Champion vs Challenger 승격 가드레일 (DECISIONS #11·#14):</strong> 초기 70% 학습 구간에서 <strong>고정 27조합 격자</strong>(반도체는 급락 매수 30% 상한 적용으로 18조합) 중 Sharpe 최고 후보를 고른 뒤, 최근 30% 미학습 OOS에서 단순 보유·기존 Champion·<strong>200일선 규칙(Sharpe·Calmar 모두)</strong>을 상회하고 학습 구간 과최적화 확률(<strong>PBO ≤ 20%</strong>)을 통과해야만 승격됩니다.</li>
             <li><strong>합성 확장 데이터 교차 검증:</strong> 상장 기간이 짧은 영국 ETP의 2010–2026 스트레스 테스트를 위해 기초자산·BIL 금리 기반 합성 시계열을 실거래 겹침 구간과 보정하고, 대시보드에서 100% 실거래 구간과 분리 조회합니다.</li>
           </ul>
         </div>
