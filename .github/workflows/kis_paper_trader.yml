@@ -2,9 +2,10 @@ name: KIS Paper Auto-Trader (TQQQ · SOXL)
 
 on:
   schedule:
-    # US 정규장 개장 안정화 (09:40 EST = 14:40 UTC) & 마감전 리밸런싱 (15:45 EST = 20:45 UTC)
-    - cron: "40 14 * * 1-5"
-    - cron: "45 20 * * 1-5"
+    # US 정규장 개장 구간 연중 공통창(EST 10:15·12:15 / EDT 11:15·13:15) — GitHub Actions 크론 지연(최대 3~4시간)에도 장 마감 전 실행되도록 여유 확보
+    # kis_paper.py는 (market_date, asset_key) 멱등성 + XNYS 장중 검사로 중복·장외 주문을 차단
+    - cron: "15 15 * * 1-5"
+    - cron: "15 17 * * 1-5"
   workflow_dispatch:
     inputs:
       dry_run:
@@ -45,7 +46,7 @@ jobs:
       - name: Run KIS Paper-Trading Optimizer
         env:
           KIS_DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && format('{0}', inputs.dry_run) || vars.KIS_DRY_RUN || 'true' }}
-          KIS_PORTFOLIO_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.portfolio || vars.KIS_PORTFOLIO_MODE || 'us_core' }}
+          KIS_PORTFOLIO_MODE: ${{ vars.KIS_PORTFOLIO_MODE || 'us_core' }}
           KIS_APP_KEY: ${{ secrets.KIS_APP_KEY }}
           KIS_APP_SECRET: ${{ secrets.KIS_APP_SECRET }}
           KIS_ACCOUNT_NO: ${{ secrets.KIS_ACCOUNT_NO }}
