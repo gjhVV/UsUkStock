@@ -108,9 +108,16 @@ def parse_yahoo_chart_payload(payload: dict, ticker: str = "") -> pd.DataFrame:
     closes = quotes.get("close") or []
     volumes = quotes.get("volume") or []
 
+    # Yahoo can blank the newest close for hours after the session while still quoting that day's last price
+    meta = res.get("meta") or {}
+    last_price, last_price_ts = meta.get("regularMarketPrice"), meta.get("regularMarketTime")
+    utc_date = lambda t: datetime.fromtimestamp(int(t), tz=timezone.utc).date()
+
     rows = []
     for i, ts in enumerate(timestamps):
         c = closes[i] if i < len(closes) else None
+        if c is None and i == len(timestamps) - 1 and last_price_ts and utc_date(ts) == utc_date(last_price_ts):
+            c = last_price
         if c is None or not math.isfinite(float(c)) or float(c) <= 0:
             continue
         c = float(c)
