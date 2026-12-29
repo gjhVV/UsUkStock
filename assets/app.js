@@ -917,6 +917,16 @@ function renderEvolution() {
     </div>
     <div class="card panel-block">
       <div class="muted-sm">승격 가드레일 판정 사유</div>
+      ${(() => {
+        const maxPbo = typeof ev.max_pbo === "number" && Number.isFinite(ev.max_pbo) ? ev.max_pbo : 0.2;
+        const pboHtml = typeof ev.search_pbo === "number" && Number.isFinite(ev.search_pbo)
+          ? `<span class="mono ${ev.search_pbo <= maxPbo ? "pos" : "neg"}">PBO ${(ev.search_pbo * 100).toFixed(0)}% (한도 ≤${(maxPbo * 100).toFixed(0)}%, ${ev.search_pbo <= maxPbo ? "통과" : "초과"})</span>`
+          : `<span class="mono muted">PBO 미측정 (구 Champion · 기준 ≤${(maxPbo * 100).toFixed(0)}%)</span>`;
+        const smaHtml = typeof ev.beats_sma200 === "boolean"
+          ? ` · <span class="mono ${ev.beats_sma200 ? "pos" : "neg"}">200일선 ${ev.beats_sma200 ? "상회" : "미달"}</span>`
+          : "";
+        return `<div style="font-size:0.78rem;margin-top:6px;">${pboHtml}${smaHtml}</div>`;
+      })()}
       <div style="font-size:0.82rem;margin-top:6px;line-height:1.45;color:#cbd5e1">${ev.promotion_reason}</div>
     </div>
   `;
@@ -1052,14 +1062,14 @@ function renderResearchLab() {
 
   kpiWrap.innerHTML = `
     <div class="kpi-box">
-      <span class="k-lbl">누적 자율 연구 실험</span>
+      <span class="k-lbl">누적 연구 실험 (아카이브)</span>
       <span class="k-val">${lab.total_rounds || 0}건</span>
       <span class="k-sub">고유 유전자 ${lab.unique_genomes_tested || 0}종 검증 완료</span>
     </div>
     <div class="kpi-box">
-      <span class="k-lbl">Deflated OOS 승격 돌파</span>
+      <span class="k-lbl">과거 연구 승격 이력</span>
       <span class="k-val pos">${lab.total_promotions || 0}회</span>
-      <span class="k-sub">다중검정 과적합 방어막 통과분만 반영</span>
+      <span class="k-sub">구 기준(종가체결) 기록 · 현행 PBO·200일선 미검증</span>
     </div>
     <div class="kpi-box">
       <span class="k-lbl">최고 OOS 돌파 성과</span>
@@ -1074,7 +1084,7 @@ function renderResearchLab() {
     <div class="kpi-box">
       <span class="k-lbl">자동 승격</span>
       <span class="k-val" style="font-size:0.95rem">중단 · 수동 실행만</span>
-      <span class="k-sub">OOS 반복 조회 편향 방지, Champion 고정</span>
+      <span class="k-sub">OOS 반복 조회 편향 방지 · 현행 관문 PBO ≤ 20% &amp; 200일선</span>
     </div>
   `;
 
@@ -1151,7 +1161,7 @@ function renderResearchLab() {
   if (promoBody) {
     promoBody.innerHTML = "";
     if (!promos.length) {
-      promoBody.innerHTML = `<tr><td colspan="7" class="muted" style="text-align:center;padding:14px;">아직 Deflated OOS 허들을 돌파한 승격 기록이 없습니다.</td></tr>`;
+      promoBody.innerHTML = `<tr><td colspan="7" class="muted" style="text-align:center;padding:14px;">기록된 승격 이력이 없습니다.</td></tr>`;
     } else {
       promos.forEach((p) => {
         const tr = document.createElement("tr");
@@ -1228,7 +1238,7 @@ function renderResearchRoundsTable() {
 
   rndBody.innerHTML = "";
   if (!rows.length) {
-    rndBody.innerHTML = `<tr><td colspan="9" class="muted" style="text-align:center;padding:14px;">선택한 필터에 해당하는 자율 연구 기록이 없습니다.</td></tr>`;
+    rndBody.innerHTML = `<tr><td colspan="9" class="muted" style="text-align:center;padding:14px;">선택한 필터에 해당하는 연구 기록이 없습니다.</td></tr>`;
     return;
   }
   rows.forEach((r) => {
