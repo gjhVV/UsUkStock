@@ -6,32 +6,29 @@ Enforces strict separation between live trading and autonomous AI research:
                   Heavy evolution / research loops MUST pause so 100% focus stays
                   on frozen Champion execution and risk monitoring.
 - RESEARCH_LOOP : Active during off-hours (after US close until LSE pre-market),
-                  full weekends (Fri post-close -> Mon pre-open), and major
+                  full weekends (Fri post-close -> Mon pre-open), and
                   shared market holidays.
 
-Uses Python 3.12 stdlib `zoneinfo` (zero external dependencies).
+Session hours, holidays and early closes come from `exchange_calendars`.
 """
 
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
-from datetime import datetime, time, timezone
+from datetime import datetime, timezone
 from typing import Optional, Tuple
 from zoneinfo import ZoneInfo
+
+import exchange_calendars as xcals
+import pandas as pd
 
 TZ_LONDON = ZoneInfo("Europe/London")
 TZ_NEW_YORK = ZoneInfo("America/New_York")
 TZ_SEOUL = ZoneInfo("Asia/Seoul")
 
-# Regular trading hours with pre-market freeze & post-close settlement buffers
-UK_FREEZE_START = time(7, 45)   # 15 min before LSE 08:00 open
-UK_FREEZE_END = time(16, 40)    # 10 min after LSE 16:30 close
-US_FREEZE_START = time(9, 15)   # 15 min before US 09:30 open
-US_FREEZE_END = time(16, 15)    # 15 min after US 16:00 close
-
-# Fixed-date full-day holidays shared/major for US & UK exchanges (month, day)
-FIXED_HOLIDAYS_US = {(1, 1), (7, 4), (12, 25)}
-FIXED_HOLIDAYS_UK = {(1, 1), (12, 25), (12, 26)}
+# Pre-market freeze & post-close settlement buffers in minutes: (before open, after close)
+UK_BUFFER_MIN = (15, 10)
+US_BUFFER_MIN = (15, 15)
 
 
 @dataclass(frozen=True)
@@ -51,13 +48,16 @@ class MarketClockStatus:
         return asdict(self)
 
 
-def _is_in_window(local_dt: datetime, start_t: time, end_t: time, fixed_holidays: set[Tuple[int, int]]) -> bool:
-    if local_dt.weekday() >= 5:  # Saturday (5) or Sunday (6)
+def is_market_open(exchange: str, now_utc: datetime, buffer_min: Tuple[int, int] = (0, 0)) -> bool:
+    """True during the exchange's real session (holidays, early closes and DST included), widened by the buffer."""
+    calendar = xcals.get_calendar(exchange)
+    utc = pd.Timestamp(now_utc).tz_convert("UTC")
+    # Both NYSE and LSE sessions open and close within a single UTC date
+    session = utc.tz_localize(None).normalize()
+    if not calendar.is_session(session):
         return False
-    if (local_dt.month, local_dt.day) in fixed_holidays:
-        return False
-    cur_t = local_dt.time().replace(tzinfo=None)
-    return start_t <= cur_t <= end_t
+    before, after = (pd.Timedelta(minutes=m) for m in buffer_min)
+    return bool(calendar.session_open(session) - before <= utc <= calendar.session_close(session) + after)
 
 
 def get_market_clock_status(now_utc: Optional[datetime] = None) -> MarketClockStatus:
@@ -67,8 +67,8 @@ def get_market_clock_status(now_utc: Optional[datetime] = None) -> MarketClockSt
     ldn_dt = utc_dt.astimezone(TZ_LONDON)
     kst_dt = utc_dt.astimezone(TZ_SEOUL)
 
-    uk_open = _is_in_window(ldn_dt, UK_FREEZE_START, UK_FREEZE_END, FIXED_HOLIDAYS_UK)
-    us_open = _is_in_window(ny_dt, US_FREEZE_START, US_FREEZE_END, FIXED_HOLIDAYS_US)
+    uk_open = is_market_open("XLON", utc_dt, UK_BUFFER_MIN)
+    us_open = is_market_open("XNYS", utc_dt, US_BUFFER_MIN)
 
     if uk_open or us_open:
         active = []
