@@ -941,35 +941,44 @@ function renderEvolution() {
     </div>
   `;
 
-  // Generation curve chart
+  // Generation curve chart (archive of retired genetic search; hidden when empty for fixed-grid results)
   destroyChart("generation");
   const gc = ev.generation_curve || [];
-  STATE.charts.generation = new Chart(document.getElementById("chart-generation"), {
-    type: "line",
-    data: {
-      labels: gc.map((g) => `Gen ${g.generation}`),
-      datasets: [
-        {
-          label: "최고 개체 적합도 (Best Fitness)",
-          data: gc.map((g) => g.best_fitness),
-          borderColor: "#38bdf8",
-          backgroundColor: "rgba(56, 189, 248, 0.15)",
-          borderWidth: 2.2,
-          fill: true,
-          tension: 0.25,
-        },
-        {
-          label: "세대 중앙값 (Median Fitness)",
-          data: gc.map((g) => g.median_fitness),
-          borderColor: "#818cf8",
-          borderWidth: 1.6,
-          borderDash: [4, 3],
-          tension: 0.25,
-        },
-      ],
-    },
-    options: baseChartOptions({ yScale: "linear" }),
-  });
+  const genCanvas = document.getElementById("chart-generation");
+  const genEmpty = document.getElementById("generation-empty-note");
+  if (gc.length === 0) {
+    if (genCanvas) genCanvas.style.display = "none";
+    if (genEmpty) genEmpty.style.display = "block";
+  } else {
+    if (genCanvas) genCanvas.style.display = "block";
+    if (genEmpty) genEmpty.style.display = "none";
+    STATE.charts.generation = new Chart(genCanvas, {
+      type: "line",
+      data: {
+        labels: gc.map((g) => `Gen ${g.generation}`),
+        datasets: [
+          {
+            label: "과거 유전 진화 최고 적합도 (아카이브)",
+            data: gc.map((g) => g.best_fitness),
+            borderColor: "#38bdf8",
+            backgroundColor: "rgba(56, 189, 248, 0.15)",
+            borderWidth: 2.2,
+            fill: true,
+            tension: 0.25,
+          },
+          {
+            label: "과거 세대 중앙값 (아카이브)",
+            data: gc.map((g) => g.median_fitness),
+            borderColor: "#818cf8",
+            borderWidth: 1.6,
+            borderDash: [4, 3],
+            tension: 0.25,
+          },
+        ],
+      },
+      options: baseChartOptions({ yScale: "linear" }),
+    });
+  }
 
   // Feature Importance horizontal bar
   destroyChart("features");
@@ -1064,7 +1073,6 @@ function renderResearchLab() {
   }
 
   const arms = lab.arm_leaderboard || [];
-  const topArm = arms[0];
   const promos = lab.promotions_log || [];
   const topPromo = promos.length
     ? promos.reduce((best, p) => (Number(p.oos_calmar || 0) > Number(best.oos_calmar || 0) ? p : best), promos[0])
@@ -1087,9 +1095,9 @@ function renderResearchLab() {
       <span class="k-sub">${topPromo ? `Calmar ${Number(topPromo.oos_calmar).toFixed(3)} (Δ+${Number(topPromo.oos_calmar_delta).toFixed(3)})` : "첫 승격 대기"}</span>
     </div>
     <div class="kpi-box">
-      <span class="k-lbl">UCB1 최우선 추천 Arm</span>
-      <span class="k-val" style="font-size:0.95rem">${topArm ? topArm.label : "—"}</span>
-      <span class="k-sub">${topArm ? `UCB1 ${topArm.ucb_score.toFixed(2)} · 탐색 ${topArm.trials}회` : ""}</span>
+      <span class="k-lbl">현행 탐색 방식</span>
+      <span class="k-val" style="font-size:0.95rem">27조합 고정 격자</span>
+      <span class="k-sub">반도체 18조합 · 학습 Sharpe 선택 · 유전/UCB1 폐기</span>
     </div>
     <div class="kpi-box">
       <span class="k-lbl">자동 승격</span>
@@ -1098,7 +1106,7 @@ function renderResearchLab() {
     </div>
   `;
 
-  // Chart 1: UCB1 Arm Learning Bar Chart
+  // Chart 1: Retired UCB1 Arm Archive Bar Chart
   destroyChart("rlabArms");
   const armCanvas = document.getElementById("chart-rlab-arms");
   if (armCanvas && arms.length) {
@@ -1108,7 +1116,7 @@ function renderResearchLab() {
         labels: arms.map((a) => `${a.label} (${a.trials}회)`),
         datasets: [
           {
-            label: "UCB1 학습 우선순위 점수",
+            label: "과거 UCB1 기록 점수 (아카이브)",
             data: arms.map((a) => a.ucb_score),
             backgroundColor: arms.map((a) => (a.promotions > 0 ? "rgba(52, 211, 153, 0.78)" : "rgba(56, 189, 248, 0.65)")),
             borderRadius: 6,
