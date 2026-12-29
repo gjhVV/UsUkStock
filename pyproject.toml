@@ -13,6 +13,8 @@ dependencies = [
     "scipy>=1.11.0",
     "scikit-learn>=1.4.0",
     "requests>=2.31.0",
+    "exchange_calendars>=4.13",
+    "purgedcv==1.0.9",
 ]
 
 [project.scripts]
