@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import sys
 
-from usuk_quant.config import EVOLUTION_POLICY
 from usuk_quant.pipeline import run_full_pipeline
 
 
@@ -18,39 +17,18 @@ def main(argv: list[str] | None = None) -> int:
         "--mode",
         choices=("evolve", "daily"),
         default="evolve",
-        help="evolve: run Purged Walk-Forward Genetic Evolution + Champion/Challenger guardrail; daily: score with active Champions",
+        help="evolve: run the fixed-grid strategy search + Champion/Challenger guardrail; daily: score with active Champions",
     )
     parser.add_argument(
         "--force-refresh",
         action="store_true",
         help="Bypass local Yahoo Finance disk cache and download fresh market data",
     )
-    parser.add_argument(
-        "--generations",
-        type=int,
-        default=EVOLUTION_POLICY["ga_generations"],
-        help="Number of evolutionary generations per ETF",
-    )
-    parser.add_argument(
-        "--population",
-        type=int,
-        default=EVOLUTION_POLICY["ga_population"],
-        help="Population size per generation",
-    )
-    parser.add_argument(
-        "--seed",
-        type=int,
-        default=42,
-        help="Random seed for reproducible evolution",
-    )
     args = parser.parse_args(argv)
 
     snapshot = run_full_pipeline(
         evolve=(args.mode == "evolve"),
         force_refresh=args.force_refresh,
-        generations=args.generations,
-        population_size=args.population,
-        seed=args.seed,
     )
 
     print(f"\n=== UsUkStock AI Evolution Complete ({snapshot['meta']['market_date']}) ===")

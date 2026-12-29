@@ -12,7 +12,7 @@ from usuk_quant.config import ASSET_BY_KEY, DATA_DIR
 from usuk_quant.engine import backtester, inverse_lane
 from usuk_quant.engine.backtester import run_backtest
 from usuk_quant.engine.portfolio import build_multi_asset_portfolio
-from usuk_quant.evolution.genetic_evolver import _score_segment
+from usuk_quant.evolution import genetic_evolver
 from usuk_quant.evolution.live_tracker import evaluate_forward_live_track_record
 from usuk_quant.indicators.market_pulse import PULSE_CORRECTION
 
@@ -67,15 +67,16 @@ def test_trade_ledger_records_next_open_fill_prices(monkeypatch):
     assert sell["pnl_pct"] == pytest.approx((96.8 / 110 - 1 - 2 * COST) * 100, abs=0.01)
 
 
-def test_evolver_fitness_does_not_reward_unreachable_overnight_gaps():
+def test_strategy_search_does_not_reward_unreachable_overnight_gaps(monkeypatch):
     # 이틀마다 진입, 진입 직후 밤에만 오르고 장중에는 제자리 → 시가 체결로는 수익이 없어야 한다.
     n = 60
     w = np.tile([1.0, 0.0], n // 2)
-    overnight = np.concatenate(([0.0], np.where(w[:-1] > 0, 0.02, 0.0)))
-    flat = np.zeros(n)
-    gap_score = _score_segment(w, overnight, flat, flat, 0.0)
-    no_gap_score = _score_segment(w, flat, flat, flat, 0.0)
-    assert gap_score <= no_gap_score
+    gaps = np.concatenate(([0.0], np.where(w[:-1] > 0, 0.02, 0.0)))
+    price = 100.0 * np.cumprod(1.0 + gaps)
+    feat = pd.DataFrame({"a_open": price, "a_close": price, "cash_ret1": 0.0})
+    monkeypatch.setattr(genetic_evolver, "generate_artistic_weights", lambda *a, **k: (w, [], [], None))
+    returns = genetic_evolver._in_sample_excess_returns(feat, TQQQ, [None], None, None, 0)
+    assert returns.sum() <= 0.0
 
 
 def _portfolio(asset_df, weights, calendar_df, cash):

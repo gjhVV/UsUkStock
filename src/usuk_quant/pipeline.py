@@ -176,7 +176,6 @@ def _build_live_signal(
 def detect_regime_drift(
     feat: pd.DataFrame,
     oos_brier: float,
-    base_generations: int = EVOLUTION_POLICY["ga_generations"],
 ) -> Dict[str, Any]:
     """Strategy 4: Detect volatility/term-structure regime shift or ML Brier drift."""
     last = feat.iloc[-1]
@@ -191,12 +190,10 @@ def detect_regime_drift(
         reasons.append(f"ML Brier 드리프트({oos_brier:.3f})")
 
     drift_alert = len(reasons) > 0
-    adaptive_gens = min(16, int(base_generations) + 4) if drift_alert else int(base_generations)
     return {
         "drift_alert": drift_alert,
         "status": "DRIFT_ALERT" if drift_alert else "NORMAL",
         "reasons": reasons,
-        "adaptive_generations": adaptive_gens,
     }
 
 
@@ -218,11 +215,8 @@ def _reject_stale_data(raw_data: Dict[str, pd.DataFrame], snapshot_path: Path) -
 def run_full_pipeline(
     evolve: bool = True,
     force_refresh: bool = False,
-    generations: int = EVOLUTION_POLICY["ga_generations"],
-    population_size: int = EVOLUTION_POLICY["ga_population"],
     output_path: Path = DASHBOARD_SNAPSHOT_PATH,
     champions_path: Path = CHAMPIONS_PATH,
-    seed: int = 42,
 ) -> Dict[str, Any]:
     """Execute full US+UK data fetch, feature engineering, Walk-Forward AI, evolution, and snapshot build."""
     raw_data = fetch_all_market_data(force_refresh=force_refresh)
@@ -256,15 +250,14 @@ def run_full_pipeline(
         meta_by_key[asset.key] = meta_report
         meta_probs = meta_report.probs if meta_report.model_status == "ACTIVE" else None
 
-        drift_info = detect_regime_drift(feat, oos_brier=ml_report.oos_brier, base_generations=generations)
+        drift_info = detect_regime_drift(feat, oos_brier=ml_report.oos_brier)
         drift_by_key[asset.key] = drift_info
-        eff_gens = drift_info["adaptive_generations"]
 
         # 2. Load incumbent Champion genome (if any)
         inc_entry = registry.get(asset.key)
         incumbent = StrategyGenome.from_dict(inc_entry["genome"]) if (inc_entry and "genome" in inc_entry) else None
 
-        # 3. Run Purged Walk-Forward Genetic Evolution or reuse incumbent Champion
+        # 3. Run the fixed-grid search and promotion gate or reuse incumbent Champion
         if evolve or incumbent is None:
             outcome = evolve_asset_strategy(
                 feat=feat,
@@ -272,9 +265,6 @@ def run_full_pipeline(
                 ml_probs=ml_probs,
                 meta_probs=meta_probs,
                 incumbent=incumbent,
-                population_size=population_size,
-                generations=eff_gens,
-                seed=seed,
             )
             outcomes_by_key[asset.key] = outcome
             active_genome = outcome.champion_genome
@@ -294,7 +284,6 @@ def run_full_pipeline(
                 challenger_genome=active_genome,
                 promotion_verdict="KEPT_CHAMPION",
                 promotion_reason="일간 시그널 업데이트 모드 (기존 검증 Champion 유지)",
-                generation_count=len(saved_curve),
                 generation_curve=saved_curve,
                 oos_split_date=feat.index[oos_start].strftime("%Y-%m-%d"),
                 champion_oos_metrics=m,

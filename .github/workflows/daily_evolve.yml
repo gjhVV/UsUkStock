@@ -7,26 +7,18 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "실행 모드 (daily: 동결된 Champion 일간 T+1 시그널 발행 [기본] / evolve: 수동 즉시 진화)"
+        description: "실행 모드 (daily: 동결된 Champion 일간 T+1 시그널 발행 [기본] / evolve: 고정 격자 탐색·승격 심사)"
         type: choice
         default: "daily"
         options:
           - daily
           - evolve
-      generations:
-        description: "유전 진화 세대 수 (evolve 모드 전용)"
-        type: string
-        default: "10"
-      population:
-        description: "세대당 개체 수 (evolve 모드 전용)"
-        type: string
-        default: "28"
 
 permissions:
   contents: write
 
 concurrency:
-  # Serializes snapshot pushes cleanly with offhours_research.yml (zero push conflict!)
+  # Serializes snapshot pushes
   group: usuk-quant-snapshot-writer
   cancel-in-progress: false
 
@@ -58,9 +50,7 @@ jobs:
       - name: Run UsUkStock Daily Signal & Snapshot Pipeline
         run: |
           MODE="${{ github.event.inputs.mode || 'daily' }}"
-          GENS="${{ github.event.inputs.generations || '10' }}"
-          POP="${{ github.event.inputs.population || '28' }}"
-          python scripts/run_pipeline.py --mode "$MODE" --force-refresh --generations "$GENS" --population "$POP"
+          python scripts/run_pipeline.py --mode "$MODE" --force-refresh
 
       - name: Verify generated dashboard snapshot contract
         run: pytest -q tests/test_zero_leakage_and_quant.py -k "snapshot_contract"

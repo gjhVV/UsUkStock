@@ -25,7 +25,7 @@
 | **#10** | `claude/youthful-franklin-1rwk53` | Claude Code | KIS 거절 주문 수정, PBO 필드·스냅샷 경량화(2.4→0.97MB), DECISIONS #12·#13 | **머지 완료** (`main`) |
 | **#9** | `fix/antigravity-kis-schedule-and-research-ui` | Antigravity | KIS 예약 시각 조정, 연구실 아카이브 문구 교정, PBO 관문 UI | **머지 완료** (`main`) |
 | **#7** | `claude/youthful-franklin-1rwk53` | Claude Code | `exchange_calendars` 거래소 달력 + `purgedcv` PBO/200일선 승격 관문 | **머지 완료** (`main`) |
-| **#1** | `feat/codex-uk-alpha` | Codex (레거시) | PR #2–#6 이전 분기 기반 변경 — 대체·충돌 상태 | 종료/보관 여부 사용자 확인 대기 |
+| **#1** | `feat/codex-uk-alpha` | Codex (레거시) | PR #2–#6 이전 분기 기반 변경 — 대체·충돌 상태 | **종료** (사용자 결정, 브랜치 보존) |
 
 ---
 
@@ -33,15 +33,16 @@
 
 ### Track A — Claude Code 주도 (`src/usuk_quant/` 엔진·엄밀성)
 - [x] **KIS 주문 거절 버그 수정** (`execution/kis_paper.py`): 응답 `rt_cd`를 확인해 거절 주문이 `SUBMITTED_KIS_VTS`로 기록되거나 장부 잔고가 변경되지 않도록 수정
-- [ ] **PBO 과최적화 확률 개선**: 유전자 수 축소 등 탐색 공간 구조 개선으로 5종목 실측 PBO(37~71%) → 승격 기준(`<= 20%`) 도전 (한도 완화 금지) → 원인 분석 완료(DECISIONS #12: 유전자 수가 아니라 탐색 방식), 27칸 고정 격자로의 교체 여부는 사용자 결정 대기
+- [x] **PBO 과최적화 확률 개선**: 유전 진화를 고정 격자 탐색으로 교체 (평균 PBO 67% → 18%, 한도 20% 유지) → 결과: DECISIONS #14
 - [x] **`SOXL` OOS 200일선 열위 및 영국 ETP 시가 품질 분석**: `SOXL` 열위 원인 규명, 야후 `QQQ5.L`·`SMH3.L` 거래량 0(시가=종가) 바 영향 검토 → 결과: DECISIONS #13
-- [ ] **엔진·스냅샷 경량화 및 PBO 필드 추가**: 스냅샷 축소·PBO 필드는 완료(2.4MB → 0.97MB). GA 배열 캐싱·중복 ML 제거는 탐색 방식(27칸 격자 vs 현행) 사용자 결정 후 진행
+- [x] **엔진·스냅샷 경량화 및 PBO 필드 추가**: 스냅샷 2.4MB → 0.97MB, PBO 필드 추가, 유전 진화 코드 제거로 GA 캐싱은 불필요해짐
 - [ ] **63거래일 실시간 포워드 원장 검증**: `signal_ledger.jsonl` 무백필 `t+1` 시가 체결 성과 누적 점검
 
 ### Track B — Antigravity 주도 (대시보드·스펙·운영)
 - [x] **KIS 예약 실행 시각 조정** (`.github/workflows/kis_paper_trader.yml`): `10:15`·`12:15`·`15:15`·`17:15 UTC` 4슬롯으로 지연 대응 및 `inputs.portfolio` 수정
 - [x] **연구실 탭 문구 교정 & PBO/200일선 관문 UI 표시** (`index.html`, `assets/app.js`): 과거 승격 이력 아카이브 표기 및 `search_pbo`/`max_pbo`/`beats_sma200` 렌더링 완료
 - [x] **대시보드 영국 ETP 2025+ 실시가 안내 반영** (DECISIONS #13): 종목 스튜디오(`QQQ5.L`·`SMH3.L`), 포트폴리오 탭, 감사 체크리스트에 2024년 이전 거래량 0 봉 주의 문구 표시
+- [ ] **고정 격자 탐색 문구 반영** (DECISIONS #14): 진화 탭의 세대 그래프(탐색 실행 후 `generation_curve`는 빈 배열)·"유전 진화"·UCB1 표현과 감사 체크리스트의 승격 조건 정리
 - [ ] **워크플로우·운영 모니터링**: 일간 신호 발행 및 KIS 모의투자 실행 시각 점검 (정시 체결 필요 시 외부 스케줄러 검토)
 
 ---

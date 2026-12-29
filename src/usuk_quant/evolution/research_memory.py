@@ -1,31 +1,21 @@
-"""Self-Learning Research Memory, UCB1 Multi-Armed Bandit, & Deflated OOS Overfit Guard.
+"""Read-only archive of the retired genetic research rounds (`data/research_memory.jsonl`).
 
-Records every off-hours/weekend autonomous research round into `data/research_memory.jsonl`
-and feeds accumulated evidence directly back into the NEXT training cycle:
-1. UCB1 Multi-Armed Bandit (`select_research_arm`):
-   Prioritizes cohesive gene-block research arms that actually improved OOS Calmar in prior
-   rounds while maintaining controlled exploration of under-sampled arms.
-2. Deflated OOS Overfit Hurdle (`compute_deflated_calmar_hurdle`):
-   Automatically tightens the OOS Calmar promotion threshold logarithmically as cumulative
-   research trials grow, countering Multiple-Testing Bias (p-hacking) in 24/7 research loops.
-3. Genome Hash Deduplication:
-   Tracks previously evaluated challenger hashes so repeated cycles don't waste compute.
+The search that wrote these rows was replaced by a fixed grid (docs/DECISIONS.md #14). The dashboard's
+research lab still shows the history, so only loading and summarising remain.
 """
 
 from __future__ import annotations
 
-import hashlib
 import json
 import math
-from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from usuk_quant.config import DATA_DIR, EVOLUTION_POLICY
 
 RESEARCH_MEMORY_PATH = DATA_DIR / "research_memory.jsonl"
 
-# Named cohesive research arms (each focuses GA micro-mutations on a distinct quant layer)
+# Labels of the retired search's research arms
 RESEARCH_ARMS: Dict[str, Dict[str, Any]] = {
     "micro_trend": {
         "label": "추세 앵커·히스테리시스 정밀탐색",
@@ -58,16 +48,6 @@ RESEARCH_ARMS: Dict[str, Dict[str, Any]] = {
 }
 
 
-def compute_genome_hash(genome_dict: Dict[str, Any]) -> str:
-    """Deterministic short hash of rounded genome parameters for deduplication."""
-    norm = {
-        k: (round(float(v), 3) if isinstance(v, (int, float)) else v)
-        for k, v in sorted(genome_dict.items())
-    }
-    raw = json.dumps(norm, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    return hashlib.sha1(raw).hexdigest()[:12]
-
-
 def load_research_memory(path: Path = RESEARCH_MEMORY_PATH) -> List[Dict[str, Any]]:
     if not path.exists():
         return []
@@ -84,17 +64,6 @@ def load_research_memory(path: Path = RESEARCH_MEMORY_PATH) -> List[Dict[str, An
             except json.JSONDecodeError:
                 continue
     return rows
-
-
-def append_research_record(record: Dict[str, Any], path: Path = RESEARCH_MEMORY_PATH) -> Dict[str, Any]:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    row = {
-        "timestamp_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        **record,
-    }
-    with open(path, "a", encoding="utf-8") as f:
-        f.write(json.dumps(row, ensure_ascii=False) + "\n")
-    return row
 
 
 def compute_deflated_calmar_hurdle(
@@ -155,14 +124,6 @@ def select_research_arm(
             best_arm = arm
 
     return best_arm, RESEARCH_ARMS[best_arm]["genes"], round(best_ucb, 3)
-
-
-def seen_genome_hashes(asset_key: str, memory_rows: List[Dict[str, Any]]) -> Set[str]:
-    return {
-        str(r["genome_hash"])
-        for r in memory_rows
-        if r.get("asset_key") == asset_key and r.get("genome_hash")
-    }
 
 
 def summarize_research_memory(

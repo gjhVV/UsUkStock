@@ -62,9 +62,9 @@ def test_bear_fear_buy_is_capped_but_bull_fear_floor_is_not():
 
 def test_evolution_scores_the_capped_weights(monkeypatch):
     seen = []
-    monkeypatch.setattr(genetic_evolver, "_score_segment", lambda w, *a: seen.append(w.max()) or 0.0)
-    z = np.zeros(6)
-    genetic_evolver._multi_fold_is_fitness(
-        _feat(**DIP), z, z, z, ASSET_BY_KEY["SOXL"], BIG_DIP, None, None, [(0, 6)]
+    monkeypatch.setattr(
+        genetic_evolver, "next_open_returns", lambda w, *a: seen.append(w.max()) or (np.zeros(len(w)), w)
     )
+    feat = _feat(**DIP).assign(a_open=100.0, cash_ret1=0.0)
+    genetic_evolver._in_sample_excess_returns(feat, ASSET_BY_KEY["SOXL"], [BIG_DIP], None, None, 0)
     assert seen[0] == pytest.approx(0.30)

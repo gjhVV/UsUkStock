@@ -37,7 +37,7 @@
    - **Chandelier ATR 트레일링 스탑 + 단기 쿨다운 + Freqtrade StoplossGuard**: 연속 손절 방어.
 4. **자가진화 AI 엔진 (`evolution/ml_predictor.py`, `evolution/genetic_evolver.py`)**
    - **Purged Walk-Forward 3종 앙상블 ML**: `RobustLR(40%) + ExtraTrees(30%) + RBF-Nystroem(30%)`이 20거래일 엠바고(Embargo)로 미래 20일 안전 복리 국면 확률 예측(Brier ≤ 0.25·AUC 가드레일 통과 시만 `ACTIVE`).
-   - **다중 폴드 유전 진화 + Champion vs Challenger 승격 가드레일**: 초기 70% 구간(3개 시간순 폴드)에서만 진화하고, 최근 30% 미학습 OOS에서 단순 보유·200일선 규칙·기존 Champion을 모두 이기고 탐색의 과최적화 확률(PBO)이 20% 이하여야만 승격되어 `data/champions.json`에 영구 진화 누적.
+   - **고정 격자 탐색 + Champion vs Challenger 승격 가드레일**: 초기 70% 구간에서 200일선·변동성 목표·급락 매수 비중의 고정 27조합(반도체는 급락 매수 상한 때문에 18조합)만 비교하고, 최근 30% 미학습 OOS에서 단순 보유·200일선 규칙·기존 Champion을 모두 이기고 탐색의 과최적화 확률(PBO)이 20% 이하여야만 승격되어 `data/champions.json`에 기록.
 
 ---
 
@@ -50,8 +50,8 @@ pip install -e .
 # 1. 무누수·시차·백테스트·스냅샷 계약 테스트 실행
 pytest -q
 
-# 2. 전체 AI 자가진화 + 백테스트 + 대시보드 스냅샷 갱신
-python scripts/run_pipeline.py --mode evolve --generations 10 --population 28
+# 2. 고정 격자 전략 탐색·승격 심사 + 백테스트 + 대시보드 스냅샷 갱신
+python scripts/run_pipeline.py --mode evolve
 
 # 3. 일간 시그널 빠른 갱신 (기존 검증 Champion 사용)
 python scripts/run_pipeline.py --mode daily --force-refresh
