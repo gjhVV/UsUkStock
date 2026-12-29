@@ -213,6 +213,21 @@ def detect_regime_drift(
     }
 
 
+def _reject_stale_data(raw_data: Dict[str, pd.DataFrame], snapshot_path: Path) -> None:
+    """Fail before anything is written if any asset's newest bar is older than its published signal."""
+    if not snapshot_path.exists():
+        return
+    published = json.loads(snapshot_path.read_text(encoding="utf-8")).get("assets") or {}
+    stale = []
+    for asset in TARGET_ASSETS:
+        newest = raw_data[asset.ticker].index[-1].strftime("%Y-%m-%d")
+        live_date = ((published.get(asset.key) or {}).get("live_signal") or {}).get("date") or ""
+        if newest < live_date:
+            stale.append(f"{asset.ticker} {newest} < {live_date}")
+    if stale:
+        raise RuntimeError("Fetched data is older than the published snapshot: " + "; ".join(stale))
+
+
 def run_full_pipeline(
     evolve: bool = True,
     force_refresh: bool = False,
@@ -224,6 +239,7 @@ def run_full_pipeline(
 ) -> Dict[str, Any]:
     """Execute full US+UK data fetch, feature engineering, Walk-Forward AI, evolution, and snapshot build."""
     raw_data = fetch_all_market_data(force_refresh=force_refresh)
+    _reject_stale_data(raw_data, output_path)
     extended_map, calib_map = build_all_extended_datasets(raw_data, TARGET_ASSETS)
     macro_df = compute_macro_indicators(raw_data)
 
