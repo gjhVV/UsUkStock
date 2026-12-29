@@ -88,19 +88,7 @@ def _serialize_backtest(
     closes = feat_slice["a_close"].to_numpy(dtype=float)
 
     # Extract buy/sell/trim markers aligned to chart dates (capped to most significant recent 120 if huge)
-    markers: List[Dict[str, Any]] = []
-    for t in res.trades:
-        markers.append(
-            {
-                "date": t["date"],
-                "side": t["side"],
-                "tag": t["tag"],
-                "price": t["price"],
-                "new_weight": t["new_weight"],
-                "pnl_pct": t["pnl_pct"],
-                "reason": t["reason"],
-            }
-        )
+    markers = [{"date": t["date"], "side": t["side"]} for t in res.trades]
 
     end_date = res.equity_curve.index[-1].strftime("%Y-%m-%d") if n > 0 else ""
     return {
@@ -121,7 +109,6 @@ def _serialize_backtest(
             "drawdown": [round(float(res.drawdown_curve.iloc[i]), 2) for i in idx_sample],
             "bh_drawdown": [round(float(res.bh_drawdown_curve.iloc[i]), 2) for i in idx_sample],
             "weight": [round(float(res.weights[i] * 100.0), 1) for i in idx_sample],
-            "is_synthetic": [bool(feat_slice["is_synthetic"].iloc[i]) for i in idx_sample],
         },
     }
 
@@ -319,6 +306,8 @@ def run_full_pipeline(
                     "sharpe": m["bh_sharpe"],
                     "calmar": m["bh_calmar"],
                 },
+                search_pbo=(inc_entry or {}).get("search_pbo"),
+                beats_sma200=(inc_entry or {}).get("beats_sma200"),
             )
             outcomes_by_key[asset.key] = outcome
 
@@ -547,7 +536,7 @@ def run_full_pipeline(
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
     with open(output_path, "w", encoding="utf-8") as f:
-        json.dump(snapshot, f, ensure_ascii=False, indent=2)
+        json.dump(snapshot, f, ensure_ascii=False, separators=(",", ":"))
 
     return snapshot
 

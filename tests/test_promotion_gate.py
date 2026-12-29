@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -79,3 +83,48 @@ def test_evolution_never_passes_oos_rows_to_the_pbo_check(monkeypatch, feat):
         out = ge.evolve_asset_strategy(feat, TQQQ, None, incumbent=StrategyGenome(), population_size=12, generations=2)
     assert seen["last"].strftime("%Y-%m-%d") < out.oos_split_date
     assert seen["tried"] == 24  # 두 세대에서 시도한 전략 전부
+
+
+def test_search_with_a_single_distinct_strategy_fails_closed(feat):
+    g = ge._archetype_seeds(3.0)[0]
+    assert ge._search_pbo(feat.iloc[:480], TQQQ, [g, g], None, None, 210) == 1.0
+
+
+def test_outcome_and_registry_carry_the_gate_results(monkeypatch, feat, tmp_path):
+    path = tmp_path / "champions.json"
+    promoted = _verdict(monkeypatch, feat, pbo=0.05)
+    gate = {k: promoted.to_dict()[k] for k in ("search_pbo", "max_pbo", "beats_sma200")}
+    assert gate == {"search_pbo": 0.05, "max_pbo": EVOLUTION_POLICY["promotion_max_pbo"], "beats_sma200": True}
+    entry = ge.update_champion_registry({"TQQQ": promoted}, path)["TQQQ"]
+    assert (entry["search_pbo"], entry["beats_sma200"]) == (0.05, True)
+
+    # 탈락한 도전자의 수치가 자리를 지킨 챔피언의 것으로 남으면 안 된다
+    rejected = _verdict(monkeypatch, feat, pbo=0.9)
+    assert rejected.to_dict()["search_pbo"] == 0.9
+    entry = ge.update_champion_registry({"TQQQ": rejected}, path)["TQQQ"]
+    assert (entry["search_pbo"], entry["beats_sma200"]) == (0.05, True)
+
+
+def test_pbo_is_null_when_an_earlier_gate_already_rejected(monkeypatch, feat):
+    out = _verdict(monkeypatch, feat, pbo=0.05, sma_sharpe=1.6).to_dict()
+    assert out["search_pbo"] is None and out["beats_sma200"] is False
+
+
+def test_same_seed_gives_the_same_search_in_every_process():
+    code = (
+        "import sys; sys.path[:0] = ['src', 'tests']\n"
+        "from test_zero_leakage_and_quant import _make_mock_universe\n"
+        "from usuk_quant.config import ASSET_BY_KEY\n"
+        "from usuk_quant.evolution.genetic_evolver import evolve_asset_strategy\n"
+        "from usuk_quant.indicators.quant_signals import build_asset_feature_frame\n"
+        "a = ASSET_BY_KEY['TQQQ']; raw = _make_mock_universe(periods=500)\n"
+        "f = build_asset_feature_frame(a, raw['TQQQ'], raw)\n"
+        "print(evolve_asset_strategy(f, a, None, population_size=16, generations=2).challenger_genome)\n"
+    )
+    root = Path(__file__).resolve().parents[1]
+    runs = [
+        subprocess.run([sys.executable, "-c", code], cwd=root, env={**os.environ, "PYTHONHASHSEED": s},
+                       capture_output=True, text=True, check=True).stdout
+        for s in ("1", "2")
+    ]
+    assert runs[0] == runs[1]

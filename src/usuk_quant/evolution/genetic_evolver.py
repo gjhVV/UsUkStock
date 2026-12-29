@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 import math
+import zlib
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -49,20 +50,23 @@ class EvolutionOutcome:
     champion_oos_metrics: Dict[str, Any]
     challenger_oos_metrics: Dict[str, Any]
     bh_oos_metrics: Dict[str, Any]
+    search_pbo: Optional[float] = None      # None: not measured
+    beats_sma200: Optional[bool] = None
 
     def to_dict(self) -> dict:
         return {
             "asset_key": self.asset_key,
             "promotion_verdict": self.promotion_verdict,
             "promotion_reason": self.promotion_reason,
-            "generation_count": self.generation_count,
             "generation_curve": self.generation_curve,
             "oos_split_date": self.oos_split_date,
             "champion_genome": self.champion_genome.to_dict(),
-            "challenger_genome": self.challenger_genome.to_dict(),
             "champion_oos_metrics": self.champion_oos_metrics,
             "challenger_oos_metrics": self.challenger_oos_metrics,
             "bh_oos_metrics": self.bh_oos_metrics,
+            "search_pbo": self.search_pbo,
+            "max_pbo": float(EVOLUTION_POLICY["promotion_max_pbo"]),
+            "beats_sma200": self.beats_sma200,
         }
 
 
@@ -499,6 +503,8 @@ def _search_pbo(
     )
     cash = feat_is["cash_ret1"].to_numpy(dtype=float)
     distinct = {json.dumps(g.to_dict(), sort_keys=True): g for g in genomes}.values()
+    if len(distinct) < 2:
+        return 1.0  # Nothing to compare: fail closed
     excess = []
     for g in distinct:
         w = generate_artistic_weights(
@@ -524,7 +530,7 @@ def evolve_asset_strategy(
     min_calmar_delta_override: Optional[float] = None,
 ) -> EvolutionOutcome:
     """Run Purged Walk-Forward Genetic Evolution (Micro-Mutation + MAP-Elites + UCB1 Focus)."""
-    rng = np.random.default_rng(seed + abs(hash(asset.key)) % 10000)
+    rng = np.random.default_rng(seed + zlib.crc32(asset.key.encode()) % 10000)
     n = len(feat)
     warmup = min(210, max(40, n // 8))
     usable = n - warmup
@@ -674,7 +680,7 @@ def evolve_asset_strategy(
         or chall_m["cagr_pct"] > chall_m["bh_cagr_pct"]
     )
     sma_m = run_tqqq_benchmarks(feat, feat.index[is_end], asset.one_way_cost_bps / 10000.0)["sma200"]
-    beats_sma200 = chall_m["sharpe"] > sma_m["sharpe"] and chall_m["calmar"] > sma_m["calmar"]
+    beats_sma200 = bool(chall_m["sharpe"] > sma_m["sharpe"] and chall_m["calmar"] > sma_m["calmar"])
     enough_trades = chall_m["trade_count"] >= min_trades and chall_m["exposure_pct"] >= 15.0
     beats_deflated_hurdle = (
         (chall_score >= champ_score + min_delta and chall_m["calmar"] >= champ_m["calmar"] + (min_delta * 0.5))
@@ -684,7 +690,7 @@ def evolve_asset_strategy(
 
     wins_oos = beats_deflated_hurdle or (incumbent is None and chall_score >= champ_score)
     max_pbo = float(EVOLUTION_POLICY["promotion_max_pbo"])
-    pbo = 0.0
+    pbo: Optional[float] = None
     if enough_trades and beats_bh and beats_sma200 and wins_oos:
         pbo = _search_pbo(feat_is, asset, tried, ml_probs_is, meta_probs_is, warmup)
 
@@ -747,6 +753,8 @@ def evolve_asset_strategy(
         champion_oos_metrics=final_champ_m,
         challenger_oos_metrics=chall_m,
         bh_oos_metrics=bh_m,
+        search_pbo=pbo,
+        beats_sma200=beats_sma200,
     )
 
 
@@ -761,6 +769,8 @@ def update_champion_registry(
         prev_ver = int((reg.get(key) or {}).get("version", 0))
         new_ver = prev_ver + 1 if out.promotion_verdict == "PROMOTED" or prev_ver == 0 else prev_ver
         prev_curve = (reg.get(key) or {}).get("generation_curve") or []
+        # Gate results describe the Champion itself, so a rejected Challenger must not overwrite them
+        gate = out.to_dict() if out.promotion_verdict == "PROMOTED" else (reg.get(key) or {})
         reg[key] = {
             "version": new_ver,
             "updated_at": now_iso,
@@ -770,6 +780,8 @@ def update_champion_registry(
             "oos_metrics": out.champion_oos_metrics,
             "generation_curve": out.generation_curve if out.generation_curve else prev_curve,
             "genome": out.champion_genome.to_dict(),
+            "search_pbo": gate.get("search_pbo"),
+            "beats_sma200": gate.get("beats_sma200"),
         }
     save_champions(reg, path)
     return reg
