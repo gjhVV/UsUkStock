@@ -41,7 +41,7 @@
 ### Track B — Antigravity 주도 (대시보드·스펙·운영)
 - [x] **KIS 예약 실행 시각 조정** (`.github/workflows/kis_paper_trader.yml`): `10:15`·`12:15`·`15:15`·`17:15 UTC` 4슬롯으로 지연 대응 및 `inputs.portfolio` 수정
 - [x] **연구실 탭 문구 교정 & PBO/200일선 관문 UI 표시** (`index.html`, `assets/app.js`): 과거 승격 이력 아카이브 표기 및 `search_pbo`/`max_pbo`/`beats_sma200` 렌더링 완료
-- [ ] **대시보드 영국 ETP 2025+ 실시가 안내 반영** (DECISIONS #13): 2024년 이전 `QQQ5.L`·`SMH3.L` 거래량 0 봉 주의 문구 검토
+- [x] **대시보드 영국 ETP 2025+ 실시가 안내 반영** (DECISIONS #13): 종목 스튜디오(`QQQ5.L`·`SMH3.L`), 포트폴리오 탭, 감사 체크리스트에 2024년 이전 거래량 0 봉 주의 문구 표시
 - [ ] **워크플로우·운영 모니터링**: 일간 신호 발행 및 KIS 모의투자 실행 시각 점검 (정시 체결 필요 시 외부 스케줄러 검토)
 
 ---

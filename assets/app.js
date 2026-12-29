@@ -605,6 +605,9 @@ function renderTriggerAudit(audit) {
   });
 }
 
+const UK_OPEN_QUALITY_NOTE =
+  "⚠️ 영국 시가 품질 안내: QQQ5.L(2022-12~2024-08)과 SMH3.L(2021-12~2024-04)은 런던 체결가가 아닌 평가액으로 보이는 날이 많습니다. 2025년 이후 성과를 우선해서 보세요.";
+
 function renderStudio() {
   const a = STATE.snapshot.assets[STATE.studioAsset];
   const spec = a.spec;
@@ -615,6 +618,13 @@ function renderStudio() {
   document.querySelectorAll("#studio-asset-pills .asset-pill").forEach((b) => {
     b.classList.toggle("is-active", b.dataset.key === STATE.studioAsset);
   });
+
+  const ukNoteEl = document.getElementById("studio-uk-note");
+  if (ukNoteEl) {
+    const showUkNote = STATE.studioAsset === "QQQ5_L" || STATE.studioAsset === "SMH3_L";
+    ukNoteEl.style.display = showUkNote ? "block" : "none";
+    ukNoteEl.textContent = showUkNote ? UK_OPEN_QUALITY_NOTE : "";
+  }
 
   const winStart = s.dates[0] || bt.start_date;
   const winEnd = s.dates[s.dates.length - 1] || bt.end_date;
@@ -1278,6 +1288,13 @@ function renderPortfolio() {
 
   document.getElementById("port-chart-title").textContent = `${port.name} (${port.start_date} ~ ${port.end_date})`;
   document.getElementById("port-chart-desc").textContent = port.description;
+
+  const portUkEl = document.getElementById("port-uk-note");
+  if (portUkEl) {
+    const hasUkZeroVol = (port.assets || []).some((k) => k === "QQQ5_L" || k === "SMH3_L");
+    portUkEl.style.display = hasUkZeroVol ? "block" : "none";
+    portUkEl.textContent = hasUkZeroVol ? UK_OPEN_QUALITY_NOTE : "";
+  }
 
   document.getElementById("port-kpi-strip").innerHTML = `
     <div class="kpi-box">
