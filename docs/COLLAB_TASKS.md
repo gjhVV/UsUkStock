@@ -22,6 +22,8 @@
 
 | PR | 브랜치 | 담당 | 내용 | 상태 |
 |---|---|---|---|---|
+| **#10** | `claude/youthful-franklin-1rwk53` | Claude Code | KIS 거절 주문 수정, PBO 필드·스냅샷 경량화(2.4→0.97MB), DECISIONS #12·#13 | **머지 완료** (`main`) |
+| **#9** | `fix/antigravity-kis-schedule-and-research-ui` | Antigravity | KIS 예약 시각 조정, 연구실 아카이브 문구 교정, PBO 관문 UI | **머지 완료** (`main`) |
 | **#7** | `claude/youthful-franklin-1rwk53` | Claude Code | `exchange_calendars` 거래소 달력 + `purgedcv` PBO/200일선 승격 관문 | **머지 완료** (`main`) |
 | **#1** | `feat/codex-uk-alpha` | Codex (레거시) | PR #2–#6 이전 분기 기반 변경 — 대체·충돌 상태 | 종료/보관 여부 사용자 확인 대기 |
 
@@ -33,13 +35,14 @@
 - [x] **KIS 주문 거절 버그 수정** (`execution/kis_paper.py`): 응답 `rt_cd`를 확인해 거절 주문이 `SUBMITTED_KIS_VTS`로 기록되거나 장부 잔고가 변경되지 않도록 수정
 - [ ] **PBO 과최적화 확률 개선**: 유전자 수 축소 등 탐색 공간 구조 개선으로 5종목 실측 PBO(37~71%) → 승격 기준(`<= 20%`) 도전 (한도 완화 금지) → 원인 분석 완료(DECISIONS #12: 유전자 수가 아니라 탐색 방식), 27칸 고정 격자로의 교체 여부는 사용자 결정 대기
 - [x] **`SOXL` OOS 200일선 열위 및 영국 ETP 시가 품질 분석**: `SOXL` 열위 원인 규명, 야후 `QQQ5.L`·`SMH3.L` 거래량 0(시가=종가) 바 영향 검토 → 결과: DECISIONS #13
-- [ ] **엔진·스냅샷 경량화 및 PBO 필드 추가**: GA 배열 캐싱, 중복 ML 연산 제거, 미사용 코드 정리, 아래 미사용 스냅샷 필드 축소 및 PBO 필드 반영 → 스냅샷 축소·PBO 필드는 완료(2.4MB → 0.97MB), GA 캐싱·중복 ML 제거는 남음
+- [ ] **엔진·스냅샷 경량화 및 PBO 필드 추가**: 스냅샷 축소·PBO 필드는 완료(2.4MB → 0.97MB). GA 배열 캐싱·중복 ML 제거는 탐색 방식(27칸 격자 vs 현행) 사용자 결정 후 진행
 - [ ] **63거래일 실시간 포워드 원장 검증**: `signal_ledger.jsonl` 무백필 `t+1` 시가 체결 성과 누적 점검
 
 ### Track B — Antigravity 주도 (대시보드·스펙·운영)
-- [ ] **KIS 예약 실행 시각 조정** (`.github/workflows/kis_paper_trader.yml`): GitHub Actions 크론 지연(3~6시간) 감안해 미국장 개장 구간으로 앞당기고 미정의 `inputs.portfolio` 표현식 수정
-- [ ] **연구실 탭 문구 교정 & PBO/200일선 관문 UI 표시** (`index.html`, `assets/app.js`): 과거 승격 이력을 구 기준 아카이브로 명확히 표기하고 새 관문(`search_pbo`, `max_pbo`, `beats_sma200`) 렌더링 준비
-- [ ] **워크플로우·운영 모니터링**: 일간 신호 발행 및 KIS 모의투자 실행 시각 점검
+- [x] **KIS 예약 실행 시각 조정** (`.github/workflows/kis_paper_trader.yml`): `10:15`·`12:15`·`15:15`·`17:15 UTC` 4슬롯으로 지연 대응 및 `inputs.portfolio` 수정
+- [x] **연구실 탭 문구 교정 & PBO/200일선 관문 UI 표시** (`index.html`, `assets/app.js`): 과거 승격 이력 아카이브 표기 및 `search_pbo`/`max_pbo`/`beats_sma200` 렌더링 완료
+- [ ] **대시보드 영국 ETP 2025+ 실시가 안내 반영** (DECISIONS #13): 2024년 이전 `QQQ5.L`·`SMH3.L` 거래량 0 봉 주의 문구 검토
+- [ ] **워크플로우·운영 모니터링**: 일간 신호 발행 및 KIS 모의투자 실행 시각 점검 (정시 체결 필요 시 외부 스케줄러 검토)
 
 ---
 

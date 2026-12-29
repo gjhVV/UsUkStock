@@ -2,8 +2,10 @@ name: KIS Paper Auto-Trader (TQQQ · SOXL)
 
 on:
   schedule:
-    # US 정규장 개장 구간 연중 공통창(EST 10:15·12:15 / EDT 11:15·13:15) — GitHub Actions 크론 지연(최대 3~4시간)에도 장 마감 전 실행되도록 여유 확보
-    # kis_paper.py는 (market_date, asset_key) 멱등성 + XNYS 장중 검사로 중복·장외 주문을 차단
+    # GitHub Actions 크론 지연(최대 6시간+) 대응: 이른 슬롯(10:15·12:15 UTC) + 정규장 공통창(15:15·17:15 UTC)
+    # 개장 전 실행은 XNYS 거래소 달력으로 안전 스킵, 장중 체결 후 재실행은 (market_date, asset_key) 멱등성으로 중복 차단
+    - cron: "15 10 * * 1-5"
+    - cron: "15 12 * * 1-5"
     - cron: "15 15 * * 1-5"
     - cron: "15 17 * * 1-5"
   workflow_dispatch:
