@@ -36,6 +36,9 @@ def main() -> None:
     print(f"Cash USD: ${summary['cash_usd']:,.2f} | Holdings: {summary['holdings']}")
     for o in summary["orders"]:
         print(f"  - {o['side']:4s} {o['ticker']:8s} x{o['qty']} @ ${o['limit_price']:.2f} [{o['channel']}] -> {o['status']} ({o['reason']})")
+        if o["status"] == "REJECTED_KIS_VTS":
+            # 실패로 끝내면 워크플로의 원장 커밋 단계가 건너뛰어지므로 오류 주석만 남긴다
+            print(f"::error title=KIS 주문 거절::{o['side']} {o['ticker']} x{o['qty']}: {o['broker_msg']}")
     if not summary["orders"]:
         print("  - 주문 없음 (리밸런싱 데드밴드 이내 또는 현금 대기)")
 

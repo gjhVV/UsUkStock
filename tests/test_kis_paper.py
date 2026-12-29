@@ -7,9 +7,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
+import requests
 
 from usuk_quant.execution.kis_paper import (
     KISExecutionPolicy,
+    KISVTSClient,
     build_rebalance_plan,
     execute_paper_plan,
 )
@@ -181,3 +183,69 @@ def test_no_orders_are_sent_on_a_us_holiday(tmp_path: Path):
     res = _run_live(tmp_path, client, datetime(2027, 1, 18, 15, 0, tzinfo=timezone.utc))
     assert client.sent == []
     assert res["orders"][0]["status"] == "SKIPPED_MARKET_CLOSED"
+
+
+class _RejectingVTS(_FakeVTS):
+    """지정한 방향의 주문을 거절하는 모의 한투 클라이언트 (HTTP 200 + rt_cd != "0")."""
+
+    def __init__(self, cash: float, holdings: dict, reject: str):
+        super().__init__(cash, holdings)
+        self.reject = reject
+
+    def place_us_order(self, **order):
+        super().place_us_order(**order)
+        if order["side"] == self.reject:
+            return {"rt_cd": "1", "msg1": "주문가능금액이 부족합니다."}
+        return {"rt_cd": "0", "msg1": "ok"}
+
+
+def test_rejected_order_is_recorded_as_rejected_and_retried(tmp_path: Path):
+    res = _run_live(tmp_path, _RejectingVTS(100000.0, {}, "BUY"), OPEN)
+    assert res["orders"][0]["status"] == "REJECTED_KIS_VTS"
+    assert res["orders"][0]["executed_qty"] == 0
+    assert res["orders"][0]["broker_msg"] == "주문가능금액이 부족합니다."
+    assert res["cash_usd"] == 100000.0 and res["holdings"].get("TQQQ", 0) == 0
+    ledger = json.loads((tmp_path / "ledger.json").read_text(encoding="utf-8"))
+    assert [h["status"] for h in ledger["history"]] == ["REJECTED_KIS_VTS"]
+    # 거절된 주문은 처리 완료로 치지 않으므로 다음 실행에서 다시 나간다
+    assert _run_live(tmp_path, _FakeVTS(100000.0, {}), OPEN)["orders"][0]["status"] == "SUBMITTED_KIS_VTS"
+
+
+def test_buy_is_never_sent_beyond_the_cash_left_by_a_rejected_sell(tmp_path: Path):
+    client = _RejectingVTS(1000.0, {"SOXL": 1000}, "SELL")
+    res = _run_live(tmp_path, client, OPEN)
+    sell, buy = res["orders"]
+    assert sell["status"] == "REJECTED_KIS_VTS" and res["holdings"]["SOXL"] == 1000
+    sent_buy = [o for o in client.sent if o["side"] == "BUY"][0]
+    assert sent_buy["qty"] == buy["executed_qty"]
+    assert sent_buy["qty"] * sent_buy["limit_price"] <= 1000.0
+
+
+def test_unaffordable_order_is_not_sent(tmp_path: Path):
+    client = _RejectingVTS(10.0, {"SOXL": 1000}, "SELL")
+    res = _run_live(tmp_path, client, OPEN)
+    assert res["orders"][1]["status"] == "SKIPPED_INSUFFICIENT_CASH"
+    assert [o["side"] for o in client.sent] == ["SELL"]
+
+
+@pytest.mark.parametrize("body, raises", (({"rt_cd": "1", "msg1": "거절"}, False), ({}, True)))
+def test_http_error_with_a_kis_verdict_is_a_rejection(monkeypatch, body, raises):
+    class Resp:
+        ok = False
+
+        def json(self):
+            return body
+
+        def raise_for_status(self):
+            raise requests.HTTPError("500")
+
+    client = KISVTSClient(app_key="k", app_secret="s", account_no="12345678-01")
+    monkeypatch.setattr(client, "_headers", lambda *a, **k: {})
+    monkeypatch.setattr(client, "_hashkey", lambda b: "")
+    monkeypatch.setattr(requests, "post", lambda *a, **k: Resp())
+    order = dict(ticker="TQQQ", excd="NASD", side="BUY", qty=1, limit_price=50.0)
+    if raises:
+        with pytest.raises(requests.HTTPError):
+            client.place_us_order(**order)
+    else:
+        assert client.place_us_order(**order)["rt_cd"] == "1"
