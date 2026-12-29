@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime, timezone
 from pathlib import Path
+
+import pytest
 
 from usuk_quant.execution.kis_paper import (
     KISExecutionPolicy,
@@ -116,3 +119,58 @@ def test_dry_run_execution_and_idempotency(tmp_path: Path):
     res2 = execute_paper_plan(snapshot_path=snap_path, ledger_path=ledger_path, policy=policy)
     assert res2["holdings"] == res1["holdings"]
     assert res2["cash_usd"] == res1["cash_usd"]
+
+
+class _FakeVTS:
+    """잔고만 돌려주고 주문을 기록하는 모의 한투 클라이언트."""
+
+    is_configured = True
+
+    def __init__(self, cash: float, holdings: dict):
+        self.balance = (cash, holdings)
+        self.sent = []
+
+    def fetch_us_balance(self):
+        return self.balance
+
+    def place_us_order(self, **order):
+        self.sent.append(order)
+        return {"rt_cd": "0", "msg1": "ok"}
+
+
+OPEN = datetime(2026, 12, 28, 14, 40, tzinfo=timezone.utc)    # 뉴욕 09:40
+CLOSED = datetime(2026, 12, 28, 23, 55, tzinfo=timezone.utc)  # 뉴욕 18:55
+
+
+def _run_live(tmp_path: Path, client: _FakeVTS, now: datetime):
+    snap_path = tmp_path / "snap.json"
+    snap_path.write_text(json.dumps(_mock_snapshot()), encoding="utf-8")
+    return execute_paper_plan(
+        snapshot_path=snap_path, ledger_path=tmp_path / "ledger.json",
+        policy=KISExecutionPolicy(dry_run=False), client=client, now_utc=now,
+    )
+
+
+@pytest.mark.parametrize("now", (OPEN, CLOSED))
+def test_empty_vts_account_fails_without_touching_the_ledger(tmp_path: Path, now):
+    client = _FakeVTS(0.0, {})
+    with pytest.raises(RuntimeError, match="잔고"):
+        _run_live(tmp_path, client, now)
+    assert client.sent == []
+    assert not (tmp_path / "ledger.json").exists()
+
+
+def test_fully_invested_account_with_zero_cash_is_not_a_failure(tmp_path: Path):
+    res = _run_live(tmp_path, _FakeVTS(0.0, {"TQQQ": 100}), OPEN)
+    assert res["orders"][0]["side"] == "SELL"  # 100% → 목표 75%
+
+
+def test_no_orders_are_sent_while_the_us_market_is_closed(tmp_path: Path):
+    client = _FakeVTS(100000.0, {})
+    res = _run_live(tmp_path, client, CLOSED)
+    assert client.sent == []
+    assert res["orders"][0]["status"] == "SKIPPED_MARKET_CLOSED"
+    assert res["cash_usd"] == 100000.0 and res["holdings"].get("TQQQ", 0) == 0
+    # 건너뛴 주문은 다음 장중 실행에서 그대로 나간다
+    assert _run_live(tmp_path, client, OPEN)["orders"][0]["status"] == "SUBMITTED_KIS_VTS"
+    assert len(client.sent) == 1

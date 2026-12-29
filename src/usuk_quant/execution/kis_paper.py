@@ -15,13 +15,14 @@ import json
 import math
 import os
 from dataclasses import asdict, dataclass
-from datetime import datetime, timezone
+from datetime import datetime, time, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 import requests
 
 from usuk_quant.config import DATA_DIR
+from usuk_quant.scheduler.market_clock import FIXED_HOLIDAYS_US, TZ_NEW_YORK, _is_in_window
 
 VTS_BASE_URL = "https://openapivts.koreainvestment.com:29443"
 DEFAULT_LEDGER_PATH = DATA_DIR / "kis_paper_ledger.json"
@@ -396,6 +397,7 @@ def execute_paper_plan(
     ledger_path: Path = DEFAULT_LEDGER_PATH,
     policy: Optional[KISExecutionPolicy] = None,
     client: Optional[KISVTSClient] = None,
+    now_utc: Optional[datetime] = None,
 ) -> Dict[str, Any]:
     """스냅샷 기반 KIS VTS(미국) + SHADOW_PAPER(영국) 모의주문 실행 및 원장 기록."""
     pol = policy or KISExecutionPolicy()
@@ -418,11 +420,19 @@ def execute_paper_plan(
     use_live_vts = (not pol.dry_run) and (client is not None) and client.is_configured
     if use_live_vts and client is not None:
         vts_cash, vts_holdings_by_ticker = client.fetch_us_balance()
+        if vts_cash <= 0.0 and not vts_holdings_by_ticker:
+            raise RuntimeError(
+                "KIS 모의계좌 잔고가 0달러이고 보유 주식도 없어 매매할 수 없습니다. "
+                "한국투자증권 모의투자 계좌의 달러 예수금과 API 계좌번호를 확인하세요."
+            )
         cash_usd = vts_cash
         for k, a in (snapshot.get("assets") or {}).items():
             if KIS_EXCHANGE_MAP.get(k, {}).get("vts_supported"):
                 tkr = a["live_signal"]["ticker"]
                 holdings[k] = int(vts_holdings_by_ticker.get(tkr, 0))
+
+    ny_now = (now_utc or datetime.now(timezone.utc)).astimezone(TZ_NEW_YORK)
+    us_market_open = _is_in_window(ny_now, time(9, 30), time(16, 0), FIXED_HOLIDAYS_US)
 
     mode_tag = "VTS" if use_live_vts else "DRY"
     plan = build_rebalance_plan(snapshot, holdings, cash_usd, pol)
@@ -432,6 +442,9 @@ def execute_paper_plan(
         idem_key = f"{mode_tag}:{market_date}:{order.asset_key}:{order.side}"
         if idem_key in executed_keys:
             results.append({**order.to_dict(), "status": "SKIPPED_DUPLICATE"})
+            continue
+        if use_live_vts and not us_market_open:
+            results.append({**order.to_dict(), "status": "SKIPPED_MARKET_CLOSED"})
             continue
 
         status = "SIMULATED_DRY_RUN"
