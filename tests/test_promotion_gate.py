@@ -2,12 +2,9 @@
 
 from __future__ import annotations
 
-import os
-import subprocess
-import sys
-from pathlib import Path
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 
 from test_zero_leakage_and_quant import _make_mock_universe
@@ -39,9 +36,9 @@ def _verdict(monkeypatch, feat, *, pbo, sma_sharpe=0.5, sma_calmar=0.5):
     monkeypatch.setattr(ge, "run_backtest", lambda f, a, g, **k: SimpleNamespace(
         metrics=_metrics(10.0, 0.3, 0.4) if g == incumbent.clipped() else _metrics(60.0, 2.0, 1.5)))
     monkeypatch.setattr(ge, "run_tqqq_benchmarks", lambda *a: {"sma200": {"cagr_pct": 20.0, "sharpe": sma_sharpe, "calmar": sma_calmar}})
-    monkeypatch.setattr(ge, "_search_pbo", lambda *a, **k: pbo)
-    monkeypatch.setattr(ge, "_multi_fold_is_fitness", lambda *a: (0.0 if a[5] == incumbent.clipped() else 1.0, 0.0, 0.0))
-    return ge.evolve_asset_strategy(feat, TQQQ, None, incumbent=incumbent, population_size=12, generations=1)
+    challenger = StrategyGenome(sma_anchor=150)
+    monkeypatch.setattr(ge, "_search_in_sample", lambda *a: (challenger, pbo))
+    return ge.evolve_asset_strategy(feat, TQQQ, None, incumbent=incumbent)
 
 
 def test_robust_challenger_is_promoted(monkeypatch, feat):
@@ -62,32 +59,36 @@ def test_challenger_must_beat_sma200_on_both_sharpe_and_calmar(monkeypatch, feat
     assert "200일선" in out.promotion_reason
 
 
-def test_pbo_uses_only_the_window_it_is_given(feat):
-    genomes = ge._archetype_seeds(3.0)
-    pbo = ge._search_pbo(feat.iloc[:480], TQQQ, genomes, None, None, 210)
-    assert 0.0 <= pbo <= 1.0
-    # 같은 전략이 반복돼도(엘리트 보존) 결과가 달라지지 않는다
-    assert ge._search_pbo(feat.iloc[:480], TQQQ, genomes + genomes[:2], None, None, 210) == pbo
+def test_grid_is_27_distinct_strategies_and_18_where_the_dip_cap_binds():
+    # 급락 매수 50%와 100%는 상한 30%에서 같은 전략이므로 한 번만 센다 (중복은 PBO 순위를 왜곡)
+    for key, size in (("TQQQ", 27), ("QQQ5_L", 27), ("SOXL", 18), ("SOXL4_L", 18), ("SMH3_L", 18)):
+        grid = ge._candidate_grid(ASSET_BY_KEY[key])
+        assert len(grid) == size
+        assert len({str(g) for g in grid}) == size
+        assert all(g == g.clipped() for g in grid)
 
 
-def test_evolution_never_passes_oos_rows_to_the_pbo_check(monkeypatch, feat):
+def test_search_picks_the_best_in_sample_sharpe_deterministically(feat):
+    grid = ge._candidate_grid(TQQQ)
+    best, pbo = ge._search_in_sample(feat.iloc[:480], TQQQ, grid, None, None, 210)
+    assert best in grid and 0.0 <= pbo <= 1.0
+    assert ge._search_in_sample(feat.iloc[:480], TQQQ, grid, None, None, 210) == (best, pbo)
+    excess = ge._in_sample_excess_returns(feat.iloc[:480], TQQQ, grid, None, None, 210)
+    sharpe = [r.mean() / r.std(ddof=1) for r in excess]
+    assert best == grid[int(np.argmax(sharpe))]
+
+
+def test_search_never_sees_oos_rows(monkeypatch, feat):
     seen = {}
 
     def spy(window, asset, genomes, ml, meta, warmup):
         seen.update(last=window.index[-1], tried=len(genomes))
-        return 0.0
+        return genomes[0], 0.0
 
-    with monkeypatch.context() as m:
-        _verdict(m, feat, pbo=0.0)
-        m.setattr(ge, "_search_pbo", spy)
-        out = ge.evolve_asset_strategy(feat, TQQQ, None, incumbent=StrategyGenome(), population_size=12, generations=2)
+    monkeypatch.setattr(ge, "_search_in_sample", spy)
+    out = ge.evolve_asset_strategy(feat, TQQQ, None, incumbent=StrategyGenome())
     assert seen["last"].strftime("%Y-%m-%d") < out.oos_split_date
-    assert seen["tried"] == 24  # 두 세대에서 시도한 전략 전부
-
-
-def test_search_with_a_single_distinct_strategy_fails_closed(feat):
-    g = ge._archetype_seeds(3.0)[0]
-    assert ge._search_pbo(feat.iloc[:480], TQQQ, [g, g], None, None, 210) == 1.0
+    assert seen["tried"] == 27
 
 
 def test_outcome_and_registry_carry_the_gate_results(monkeypatch, feat, tmp_path):
@@ -105,26 +106,6 @@ def test_outcome_and_registry_carry_the_gate_results(monkeypatch, feat, tmp_path
     assert (entry["search_pbo"], entry["beats_sma200"]) == (0.05, True)
 
 
-def test_pbo_is_null_when_an_earlier_gate_already_rejected(monkeypatch, feat):
+def test_pbo_is_reported_even_when_another_gate_rejects(monkeypatch, feat):
     out = _verdict(monkeypatch, feat, pbo=0.05, sma_sharpe=1.6).to_dict()
-    assert out["search_pbo"] is None and out["beats_sma200"] is False
-
-
-def test_same_seed_gives_the_same_search_in_every_process():
-    code = (
-        "import sys; sys.path[:0] = ['src', 'tests']\n"
-        "from test_zero_leakage_and_quant import _make_mock_universe\n"
-        "from usuk_quant.config import ASSET_BY_KEY\n"
-        "from usuk_quant.evolution.genetic_evolver import evolve_asset_strategy\n"
-        "from usuk_quant.indicators.quant_signals import build_asset_feature_frame\n"
-        "a = ASSET_BY_KEY['TQQQ']; raw = _make_mock_universe(periods=500)\n"
-        "f = build_asset_feature_frame(a, raw['TQQQ'], raw)\n"
-        "print(evolve_asset_strategy(f, a, None, population_size=16, generations=2).challenger_genome)\n"
-    )
-    root = Path(__file__).resolve().parents[1]
-    runs = [
-        subprocess.run([sys.executable, "-c", code], cwd=root, env={**os.environ, "PYTHONHASHSEED": s},
-                       capture_output=True, text=True, check=True).stdout
-        for s in ("1", "2")
-    ]
-    assert runs[0] == runs[1]
+    assert out["search_pbo"] == 0.05 and out["beats_sma200"] is False

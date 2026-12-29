@@ -1,7 +1,8 @@
-"""Unit tests for MarketClock Mutex, UCB1 Research Memory, Deflated OOS Hurdle & Off-Hours Researcher."""
+"""Unit tests for MarketClock, the archived research memory and the manual-only search rule."""
 
 from __future__ import annotations
 
+import json
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -9,16 +10,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from usuk_quant.evolution.continuous_researcher import run_offhours_research_session
-from usuk_quant.evolution.research_memory import (
-    RESEARCH_ARMS,
-    append_research_record,
-    compute_deflated_calmar_hurdle,
-    compute_genome_hash,
-    load_research_memory,
-    select_research_arm,
-    summarize_research_memory,
-)
+from usuk_quant.evolution.research_memory import RESEARCH_ARMS, load_research_memory, summarize_research_memory
 from usuk_quant.scheduler.market_clock import get_market_clock_status
 
 
@@ -50,62 +42,23 @@ def test_market_clock_allows_research_during_offhours_and_weekends():
     assert weekend.research_allowed is True
 
 
-def test_offhours_researcher_skips_automatically_when_market_is_open(tmp_path: Path):
-    # Pass a live US regular-market UTC timestamp -> MUST immediately skip without running research
-    res = run_offhours_research_session(
-        rounds=1,
-        now_utc=datetime(2026, 6, 10, 15, 30, tzinfo=timezone.utc),
-        memory_path=tmp_path / "mem.jsonl",
-        refresh_snapshot=False,
-    )
-    assert res["status"] == "SKIPPED_MARKET_OPEN"
-    assert res["rounds_completed"] == 0
-    assert not (tmp_path / "mem.jsonl").exists()
-
-
-def test_ucb1_research_memory_and_deflated_hurdle_progression(tmp_path: Path):
-    mem_path = tmp_path / "research_memory.jsonl"
-    # Hurdle tightens monotonically with cumulative trials
-    h0 = compute_deflated_calmar_hurdle(0)
-    h20 = compute_deflated_calmar_hurdle(20)
-    h100 = compute_deflated_calmar_hurdle(100)
-    assert h0 < h20 < h100 <= 0.065
-
-    # Ensure every untried arm is visited first, then UCB1 favors high-reward arm
-    rows = []
-    for arm in RESEARCH_ARMS:
-        delta = 0.08 if arm == "micro_ai_moe" else -0.02
-        verdict = "PROMOTED" if arm == "micro_ai_moe" else "KEPT_CHAMPION"
-        rec = append_research_record(
-            {
-                "asset_key": "TQQQ",
-                "arm": arm,
-                "oos_calmar_delta": delta,
-                "verdict": verdict,
-                "genome_hash": compute_genome_hash({"arm": arm, "v": delta}),
-            },
-            path=mem_path,
-        )
-        rows.append(rec)
-
-    loaded = load_research_memory(mem_path)
-    assert len(loaded) == len(RESEARCH_ARMS)
-
-    best_arm, focus_genes, ucb = select_research_arm("TQQQ", loaded)
-    assert best_arm == "micro_ai_moe"
-    assert focus_genes is not None and "pulse_ftd_boost" in focus_genes
-    assert ucb > 0.0
-
-    summary = summarize_research_memory(loaded, ["TQQQ", "SOXL"])
-    assert summary["total_rounds"] == len(RESEARCH_ARMS)
+def test_archived_research_rounds_are_still_summarised(tmp_path: Path):
+    path = tmp_path / "research_memory.jsonl"
+    path.write_text("\n".join(json.dumps({
+        "asset_key": "TQQQ", "arm": arm, "genome_hash": arm,
+        "oos_calmar_delta": 0.08 if arm == "micro_ai_moe" else -0.02,
+        "verdict": "PROMOTED" if arm == "micro_ai_moe" else "KEPT_CHAMPION",
+    }) for arm in RESEARCH_ARMS), encoding="utf-8")
+    summary = summarize_research_memory(load_research_memory(path), ["TQQQ", "SOXL"])
+    assert summary["total_rounds"] == summary["unique_genomes_tested"] == len(RESEARCH_ARMS)
     assert summary["total_promotions"] == 1
     assert summary["arm_leaderboard"][0]["arm"] == "micro_ai_moe"
+    assert set(summary["per_asset_status"]) == {"TQQQ", "SOXL"}
 
 
 def test_no_workflow_promotes_champions_on_a_schedule():
-    """OOS를 반복 조회하는 진화·승격은 사람이 수동 실행할 때만 돌아야 한다 (DECISIONS 9번)."""
+    """OOS를 조회하는 전략 탐색·승격은 사람이 수동 실행할 때만 돌아야 한다 (DECISIONS 9번)."""
     workflows = Path(__file__).resolve().parents[1] / ".github" / "workflows"
-    research = (workflows / "offhours_research.yml").read_text(encoding="utf-8")
-    daily = (workflows / "daily_evolve.yml").read_text(encoding="utf-8")
-    assert "schedule:" not in research and "workflow_dispatch:" in research
-    assert "inputs.mode || 'daily'" in daily
+    searching = [p.name for p in workflows.glob("*.yml") if "evolve" in p.read_text(encoding="utf-8")]
+    assert searching == ["daily_evolve.yml"]
+    assert "inputs.mode || 'daily'" in (workflows / "daily_evolve.yml").read_text(encoding="utf-8")

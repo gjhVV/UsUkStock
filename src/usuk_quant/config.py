@@ -173,9 +173,6 @@ EVOLUTION_POLICY = {
     "ml_max_brier_score": 0.25,         # Guardrail: must beat random coin flip
     "wf_oos_ratio": 0.30,               # Strictly untouched recent 30% Out-of-Sample holdout
     "wf_min_oos_trades": 3,             # Prevent lucky 1-trade overfit
-    "ga_population": 28,
-    "ga_generations": 10,
-    "ga_elite_count": 4,
     "promotion_min_calmar_delta": 0.02, # Challenger must beat incumbent Champion meaningfully
     "promotion_max_pbo": 0.20,         # Max Probability of Backtest Overfitting of the in-sample search
 }
