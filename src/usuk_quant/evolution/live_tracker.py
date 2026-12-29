@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Tuple
 
 import numpy as np
 import pandas as pd
@@ -40,6 +40,68 @@ def load_signal_ledger_rows(path: Path = SIGNAL_LEDGER_PATH) -> List[Dict[str, A
             except json.JSONDecodeError:
                 continue
     return rows
+
+
+def _grade_forward(
+    weights: Dict[str, float], price_df: pd.DataFrame, bil_rets: pd.Series, cost_rate: float
+) -> List[Tuple[str, float, float, float, float]]:
+    """Grade each dated weight on its next session: (next date, weight, net, close-to-close, open-to-close)."""
+    px = price_df["close"].sort_index()
+    px_open = price_df["open"].sort_index()
+    px_dates = list(px.index)
+    date_to_pos = {d.strftime("%Y-%m-%d"): idx for idx, d in enumerate(px_dates)}
+
+    graded = []
+    prev_w = 0.0
+    for dt_s, w in sorted(weights.items()):
+        pos = date_to_pos.get(dt_s)
+        if pos is None or pos + 1 >= len(px_dates):
+            prev_w = w
+            continue
+
+        next_ts = px_dates[pos + 1]
+        c0 = float(px.iloc[pos])
+        o1 = float(px_open.iloc[pos + 1])
+        c1 = float(px.iloc[pos + 1])
+        if c0 <= 0.0 or o1 <= 0.0 or c1 <= 0.0:
+            prev_w = w
+            continue
+
+        c_ret = float(bil_rets.loc[next_ts]) if next_ts in bil_rets.index else 0.0
+        cost = abs(w - prev_w) * cost_rate
+        # Previous weight bears the overnight gap; the new weight fills at the open
+        day_ret = (c1 / o1) - 1.0
+        gross = (1.0 + prev_w * ((o1 / c0) - 1.0)) * (1.0 + w * day_ret) - 1.0
+        net_ret = gross + (1.0 - w) * c_ret - cost
+        graded.append((next_ts.strftime("%Y-%m-%d"), w, net_ret, (c1 / c0) - 1.0, day_ret))
+        prev_w = w
+    return graded
+
+
+def _live_tqqq_benchmarks(
+    dates: List[str],
+    raw_data: Dict[str, pd.DataFrame],
+    bil_rets: pd.Series,
+    cost_rate: float,
+    champion_eq: float,
+    graded_days: int,
+) -> Dict[str, Any]:
+    """Grade TQQQ-above-SMA200 and QQQ hold on exactly the champion's signal dates."""
+    q = raw_data["QQQ"]["close"].sort_index()
+    above = q > q.rolling(200, min_periods=40).mean()
+    above.index = above.index.strftime("%Y-%m-%d")
+
+    def cum_pct(weights: Dict[str, float], ticker: str) -> float:
+        rows = _grade_forward(weights, raw_data[ticker], bil_rets, cost_rate)
+        return round((float(np.prod([1.0 + r[2] for r in rows])) - 1.0) * 100.0, 2)
+
+    return {
+        "since": dates[0],
+        "graded_days": graded_days,
+        "champion_pct": round((champion_eq - 1.0) * 100.0, 2),
+        "sma200_pct": cum_pct({d: float(above.get(d, False)) for d in dates}, "TQQQ"),
+        "qqq_pct": cum_pct({d: 1.0 for d in dates}, "QQQ"),
+    }
 
 
 def evaluate_forward_live_track_record(
@@ -75,6 +137,7 @@ def evaluate_forward_live_track_record(
     daily_bh_returns: Dict[str, List[float]] = {}
     total_graded_obs = 0
     total_hits = 0
+    tqqq_benchmarks = None
 
     for asset in TARGET_ASSETS:
         ak = asset.key
@@ -96,47 +159,19 @@ def evaluate_forward_live_track_record(
             }
             continue
 
-        px = price_df["close"].sort_index()
-        px_open = price_df["open"].sort_index()
-        px_dates = list(px.index)
-        date_to_pos = {d.strftime("%Y-%m-%d"): idx for idx, d in enumerate(px_dates)}
-
         sorted_dates = sorted(sig_map.keys())
+        weights = {
+            d: max(0.0, min(1.0, float(sig_map[d].get("target_weight_pct", 0.0)) / 100.0)) for d in sorted_dates
+        }
+        weights_seen = [w * 100.0 for w in weights.values()]
         eq = 1.0
         bh_eq = 1.0
-        prev_w = 0.0
-        graded = 0
         hits = 0
-        weights_seen: List[float] = []
-
-        for dt_s in sorted_dates:
-            w = max(0.0, min(1.0, float(sig_map[dt_s].get("target_weight_pct", 0.0)) / 100.0))
-            weights_seen.append(w * 100.0)
-            pos = date_to_pos.get(dt_s)
-            if pos is None or pos + 1 >= len(px_dates):
-                prev_w = w
-                continue
-
-            next_ts = px_dates[pos + 1]
-            next_dt_s = next_ts.strftime("%Y-%m-%d")
-            c0 = float(px.iloc[pos])
-            o1 = float(px_open.iloc[pos + 1])
-            c1 = float(px.iloc[pos + 1])
-            if c0 <= 0.0 or o1 <= 0.0 or c1 <= 0.0:
-                prev_w = w
-                continue
-
-            a_ret = (c1 / c0) - 1.0
-            c_ret = float(bil_rets.loc[next_ts]) if next_ts in bil_rets.index else 0.0
-            cost = abs(w - prev_w) * cost_rate
-            # Previous weight bears the overnight gap; the new weight fills at the open
-            day_ret = (c1 / o1) - 1.0
-            gross = (1.0 + prev_w * ((o1 / c0) - 1.0)) * (1.0 + w * day_ret) - 1.0
-            net_ret = gross + (1.0 - w) * c_ret - cost
-
+        graded_rows = _grade_forward(weights, price_df, bil_rets, cost_rate)
+        graded = len(graded_rows)
+        for next_dt_s, w, net_ret, a_ret, day_ret in graded_rows:
             eq *= 1.0 + max(-0.99, net_ret)
             bh_eq *= 1.0 + max(-0.99, a_ret)
-            graded += 1
             total_graded_obs += 1
             if (w >= 0.15 and day_ret > 0.0) or (w < 0.15 and day_ret <= 0.0):
                 hits += 1
@@ -144,7 +179,9 @@ def evaluate_forward_live_track_record(
 
             daily_port_returns.setdefault(next_dt_s, []).append(net_ret)
             daily_bh_returns.setdefault(next_dt_s, []).append(a_ret)
-            prev_w = w
+
+        if ak == "TQQQ" and graded > 0 and "QQQ" in raw_data:
+            tqqq_benchmarks = _live_tqqq_benchmarks(sorted_dates, raw_data, bil_rets, cost_rate, eq, graded)
 
         strat_pct = (eq - 1.0) * 100.0
         bh_pct = (bh_eq - 1.0) * 100.0
@@ -221,6 +258,7 @@ def evaluate_forward_live_track_record(
         "overall_hit_rate_pct": round((total_hits / total_graded_obs * 100.0), 1) if total_graded_obs > 0 else 0.0,
         "stance_sync": stance_status,
         "per_asset": per_asset_stats,
+        "tqqq_benchmarks": tqqq_benchmarks,
         "curve": {
             "dates": curve_dates,
             "strategy": curve_strat,
