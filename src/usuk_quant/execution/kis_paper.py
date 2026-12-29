@@ -247,7 +247,15 @@ class KISVTSClient:
             json=body,
             timeout=self.timeout,
         )
-        resp.raise_for_status()
+        if not resp.ok:
+            # KIS는 업무 거절도 HTTP 500 + rt_cd 본문으로 돌려줄 수 있다. 판정이 없을 때만 통신 오류로 본다.
+            try:
+                data = resp.json()
+            except ValueError:
+                data = {}
+            if not data.get("rt_cd"):
+                resp.raise_for_status()
+            return data
         return resp.json()
 
 
@@ -446,6 +454,14 @@ def execute_paper_plan(
             results.append({**order.to_dict(), "status": "SKIPPED_MARKET_CLOSED"})
             continue
 
+        if order.side == "SELL":
+            qty_exec = min(order.qty, holdings.get(order.asset_key, 0))
+        else:
+            qty_exec = min(order.qty, int(math.floor(cash_usd / max(1e-9, order.limit_price))))
+            if qty_exec <= 0:
+                results.append({**order.to_dict(), "status": "SKIPPED_INSUFFICIENT_CASH"})
+                continue
+
         status = "SIMULATED_DRY_RUN"
         broker_resp: Dict[str, Any] = {}
         if order.channel == "KIS_VTS" and use_live_vts and client is not None:
@@ -453,30 +469,28 @@ def execute_paper_plan(
                 ticker=order.ticker,
                 excd=order.excd,
                 side=order.side,
-                qty=order.qty,
+                qty=qty_exec,
                 limit_price=order.limit_price,
             )
-            status = "SUBMITTED_KIS_VTS"
+            accepted = str(broker_resp.get("rt_cd")) == "0"
+            status = "SUBMITTED_KIS_VTS" if accepted else "REJECTED_KIS_VTS"
         elif order.channel == "SHADOW_PAPER":
             status = "FILLED_SHADOW_PAPER"
 
-        # 가상 잔고 업데이트 (SELL 먼저이므로 cash_usd가 먼저 증가)
-        if order.side == "SELL":
-            qty_exec = min(order.qty, holdings.get(order.asset_key, 0))
-            holdings[order.asset_key] = holdings.get(order.asset_key, 0) - qty_exec
-            if holdings[order.asset_key] <= 0:
-                holdings.pop(order.asset_key, None)
-            cash_usd += qty_exec * order.limit_price
+        if status == "REJECTED_KIS_VTS":
+            qty_exec = 0  # 잔고도 처리 완료 표시도 그대로 두어 다음 실행에서 다시 주문한다
         else:
-            affordable = int(math.floor(cash_usd / max(1e-9, order.limit_price)))
-            qty_exec = min(order.qty, affordable)
-            if qty_exec <= 0:
-                results.append({**order.to_dict(), "status": "SKIPPED_INSUFFICIENT_CASH"})
-                continue
-            holdings[order.asset_key] = holdings.get(order.asset_key, 0) + qty_exec
-            cash_usd -= qty_exec * order.limit_price
+            executed_keys.add(idem_key)
+            # 가상 잔고 업데이트 (SELL 먼저이므로 cash_usd가 먼저 증가)
+            if order.side == "SELL":
+                holdings[order.asset_key] = holdings.get(order.asset_key, 0) - qty_exec
+                if holdings[order.asset_key] <= 0:
+                    holdings.pop(order.asset_key, None)
+                cash_usd += qty_exec * order.limit_price
+            else:
+                holdings[order.asset_key] = holdings.get(order.asset_key, 0) + qty_exec
+                cash_usd -= qty_exec * order.limit_price
 
-        executed_keys.add(idem_key)
         entry = {
             **order.to_dict(),
             "executed_qty": qty_exec,
