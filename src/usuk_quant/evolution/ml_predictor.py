@@ -43,11 +43,15 @@ class WalkForwardMLReport:
     latest_prob_pct: float
     feature_importances: List[Dict[str, Any]]
     latest_top_drivers: List[Dict[str, Any]]
+    oos_base_rate: float = 0.5
+    oos_brier_skill: float = 0.0
 
     def to_summary_dict(self) -> dict:
         return {
             "oos_auc": round(self.oos_auc, 4),
             "oos_brier": round(self.oos_brier, 4),
+            "oos_base_rate": round(self.oos_base_rate, 4),
+            "oos_brier_skill": round(self.oos_brier_skill, 4),
             "oos_samples": int(self.oos_samples),
             "model_status": self.model_status,
             "status_reason": self.status_reason,
@@ -146,6 +150,26 @@ def _fit_and_predict_ensemble(
     return np.clip(p_ens, 0.02, 0.98), (m_lr, m_et, m_rbf)
 
 
+def _compute_brier_skill(y_true: np.ndarray, oos_brier: float) -> Tuple[float, float]:
+    """Return (base_rate, brier_skill_score) against a constant base-rate baseline."""
+    base_rate = float(np.mean(y_true))
+    naive_brier = base_rate * (1.0 - base_rate)
+    if naive_brier <= 1e-12:
+        return base_rate, 0.0
+    return base_rate, float(1.0 - (oos_brier / naive_brier))
+
+
+def _live_train_mask(y: np.ndarray, warmup: int, embargo_gap: int, max_train_window: int) -> np.ndarray:
+    """Select matured rows strictly within the rolling `max_train_window` and embargo used in walk-forward."""
+    n = len(y)
+    train_end = max(warmup, n - max(0, embargo_gap))
+    train_start = max(warmup, train_end - max_train_window)
+    mask = np.zeros(n, dtype=bool)
+    if train_start < train_end:
+        mask[train_start:train_end] = np.isfinite(y[train_start:train_end])
+    return mask
+
+
 def run_purged_walk_forward_ml(
     feat: pd.DataFrame,
     leverage: float = 3.0,
@@ -197,9 +221,12 @@ def run_purged_walk_forward_ml(
         p_eval = oos_probs[eval_mask]
         oos_auc = float(roc_auc_score(y_true, p_eval))
         oos_brier = float(brier_score_loss(y_true, p_eval))
+        oos_base_rate, oos_brier_skill = _compute_brier_skill(y_true, oos_brier)
     else:
         oos_auc = 0.50
         oos_brier = 0.25
+        oos_base_rate = 0.50
+        oos_brier_skill = 0.0
 
     # Guardrail verdict (inspired by ai-duo/docs/ML_EVOLUTION.md)
     max_brier = float(EVOLUTION_POLICY["ml_max_brier_score"])
@@ -213,13 +240,21 @@ def run_purged_walk_forward_ml(
         oos_probs = np.full(n, 0.5, dtype=float)
     else:
         status = "ACTIVE"
-        reason = f"Purged Walk-Forward 통과 (OOS AUC={oos_auc:.3f}, Brier={oos_brier:.3f}, N={oos_samples})"
+        bss_note = " · 기본비율 대비 캘리브레이션 주의" if oos_brier_skill <= 0.0 else ""
+        reason = (
+            f"Purged Walk-Forward 통과 (OOS AUC={oos_auc:.3f}, Brier={oos_brier:.3f}, "
+            f"BSS={oos_brier_skill:+.3f}, N={oos_samples}){bss_note}"
+        )
 
-    # Fit final live model on all matured data up to (n - horizon) for feature importances & live drivers
+    # Fit final live model using the same rolling max_train_window and embargo as walk-forward
     importances: List[Dict[str, Any]] = []
     latest_drivers: List[Dict[str, Any]] = []
-    matured_valid = np.isfinite(y)
-    matured_valid[:warmup] = False
+    matured_valid = _live_train_mask(
+        y,
+        warmup=warmup,
+        embargo_gap=max(horizon, embargo),
+        max_train_window=max_train_window,
+    )
     if int(np.sum(matured_valid)) >= 120 and len(np.unique(y[matured_valid])) >= 2:
         X_all = X[matured_valid]
         y_all = y[matured_valid].astype(int)
@@ -276,6 +311,8 @@ def run_purged_walk_forward_ml(
         latest_prob_pct=float(oos_probs[-1] * 100.0),
         feature_importances=importances,
         latest_top_drivers=latest_drivers,
+        oos_base_rate=oos_base_rate,
+        oos_brier_skill=oos_brier_skill,
     )
 
 
@@ -287,11 +324,15 @@ class MetaLabelReport:
     oos_samples: int
     model_status: str                 # "ACTIVE" | "SHADOW"
     latest_prob_pct: float
+    oos_base_rate: float = 0.5
+    oos_brier_skill: float = 0.0
 
     def to_summary_dict(self) -> dict:
         return {
             "meta_oos_auc": round(self.oos_auc, 4),
             "meta_oos_brier": round(self.oos_brier, 4),
+            "meta_oos_base_rate": round(self.oos_base_rate, 4),
+            "meta_oos_brier_skill": round(self.oos_brier_skill, 4),
             "meta_oos_samples": int(self.oos_samples),
             "meta_status": self.model_status,
             "latest_meta_prob_pct": round(self.latest_prob_pct, 1),
@@ -310,7 +351,7 @@ def run_purged_walk_forward_meta_ml(
     """Purged Walk-Forward Meta-Labeler (López de Prado) for dynamic bet-sizing on active signals.
 
     Label y_meta[t] = 1 on primary candidate bars (bull trend or oversold dip) if over the next
-    `horizon` trading days the trade achieves a positive return without breaching a stop-out floor.
+    `horizon` trading days the underlying stays above the stop-out floor and below the volatility ceiling.
     Strictly purged with `embargo = horizon` so no label window ever leaks into test bars.
     """
     n = len(feat)
@@ -364,17 +405,25 @@ def run_purged_walk_forward_meta_ml(
     eval_mask = oos_mask & np.isfinite(y)
     oos_samples = int(np.sum(eval_mask))
     if oos_samples >= 40 and len(np.unique(y[eval_mask])) >= 2:
-        oos_auc = float(roc_auc_score(y[eval_mask].astype(int), oos_probs[eval_mask]))
-        oos_brier = float(brier_score_loss(y[eval_mask].astype(int), oos_probs[eval_mask]))
+        y_eval = y[eval_mask].astype(int)
+        oos_auc = float(roc_auc_score(y_eval, oos_probs[eval_mask]))
+        oos_brier = float(brier_score_loss(y_eval, oos_probs[eval_mask]))
+        oos_base_rate, oos_brier_skill = _compute_brier_skill(y_eval, oos_brier)
     else:
         oos_auc = 0.50
         oos_brier = 0.25
+        oos_base_rate = 0.50
+        oos_brier_skill = 0.0
 
     max_brier = float(EVOLUTION_POLICY["ml_max_brier_score"])
     if oos_samples >= 60 and oos_brier <= max_brier and oos_auc >= 0.515:
         status = "ACTIVE"
-        matured = np.isfinite(y)
-        matured[:warmup] = False
+        matured = _live_train_mask(
+            y,
+            warmup=warmup,
+            embargo_gap=max(horizon, embargo),
+            max_train_window=max_train_window,
+        )
         if int(np.sum(matured)) >= 100 and len(np.unique(y[matured])) >= 2:
             oos_probs[-1] = float(_fit_meta(X[matured], y[matured].astype(int), X[-1:])[0])
     else:
@@ -388,4 +437,6 @@ def run_purged_walk_forward_meta_ml(
         oos_samples=oos_samples,
         model_status=status,
         latest_prob_pct=float(oos_probs[-1] * 100.0),
+        oos_base_rate=oos_base_rate,
+        oos_brier_skill=oos_brier_skill,
     )
