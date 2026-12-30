@@ -2,20 +2,20 @@
   "broker": "IBKR",
   "mode": "DRY_RUN",
   "initial_cash_usd": 100000.0,
-  "cash_usd": 24915.15,
+  "cash_usd": 24361.56,
   "holdings": {
-    "TQQQ": 873,
+    "TQQQ": 0,
     "SOXL": 0,
-    "QQQ5_L": 21876,
+    "QQQ5_L": 59817,
     "SOXL4_L": 0,
     "SMH3_L": 0
   },
-  "last_updated": "2026-12-29T21:33:29Z",
+  "last_updated": "2026-12-30T16:10:37Z",
   "slippage_summary": {
-    "total_fills": 2,
-    "avg_slippage_bps": 17.38,
+    "total_fills": 4,
+    "avg_slippage_bps": 17.49,
     "us_avg_bps": 10.0,
-    "uk_avg_bps": 24.75
+    "uk_avg_bps": 24.98
   },
   "history": [
     {
@@ -61,6 +61,50 @@
       "realized_slippage_bps": 24.75,
       "status": "DRY_RUN_FILLED",
       "timestamp_utc": "2026-12-26T06:28:52Z"
+    },
+    {
+      "asset_key": "TQQQ",
+      "symbol": "TQQQ",
+      "market": "US",
+      "exchange": "NASDAQ",
+      "side": "SELL",
+      "qty": 873,
+      "signal_price": 53.01,
+      "limit_price": 52.9305,
+      "est_value_usd": 46231.46,
+      "current_weight_pct": 47.2,
+      "target_weight_pct": 0.0,
+      "delta_weight_pct": -47.2,
+      "expected_cost_bps": 10.0,
+      "reason": "BEAR_DEFENSE_CASH (47%→0%)",
+      "market_date": "2026-12-29",
+      "executed_qty": 873,
+      "fill_price": 52.957,
+      "realized_slippage_bps": 10.0,
+      "status": "DRY_RUN_FILLED",
+      "timestamp_utc": "2026-12-30T16:10:37Z"
+    },
+    {
+      "asset_key": "QQQ5_L",
+      "symbol": "QQQ5",
+      "market": "UK",
+      "exchange": "LSEETF",
+      "side": "BUY",
+      "qty": 37941,
+      "signal_price": 1.23,
+      "limit_price": 1.2318,
+      "est_value_usd": 46785.05,
+      "current_weight_pct": 27.4,
+      "target_weight_pct": 75.0,
+      "delta_weight_pct": 47.6,
+      "expected_cost_bps": 25.0,
+      "reason": "EARLY_REVERSAL_BUY (27%→75%)",
+      "market_date": "2026-12-29",
+      "executed_qty": 37941,
+      "fill_price": 1.2331,
+      "realized_slippage_bps": 25.2,
+      "status": "DRY_RUN_FILLED",
+      "timestamp_utc": "2026-12-30T16:10:37Z"
     }
   ]
 }
