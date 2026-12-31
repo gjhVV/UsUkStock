@@ -2,6 +2,10 @@ name: IBKR Paper Auto-Trader (US + UK LSE All 5 ETFs)
 
 on:
   schedule:
+    # Early buffer slots (02:15 / 05:15 UTC) to absorb 6-8h GitHub Actions cron delays before LSE close.
+    # Safe after PR #19: closed-session runs exit without touching the ledger, and fills are idempotent per (market_date, asset_key).
+    - cron: "15 2 * * 1-5"
+    - cron: "15 5 * * 1-5"
     # UK LSE open session (08:15 UTC Mon-Fri -> QQQ5.L, SOXL.L, SMH3.L)
     - cron: "15 8 * * 1-5"
     # US NYSE/NASDAQ open session (14:45 UTC Mon-Fri -> TQQQ, SOXL)
