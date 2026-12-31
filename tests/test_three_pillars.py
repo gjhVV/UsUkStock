@@ -93,7 +93,8 @@ def test_ibkr_broker_supports_all_5_us_uk_assets_and_slippage_audit(tmp_path: Pa
     snap_path = tmp_path / "snap.json"
     snap_path.write_text(json.dumps(snap), encoding="utf-8")
     led_path = tmp_path / "ibkr.json"
-    r1 = execute_ibkr_paper_session(snap_path, ledger_path=led_path, market_filter="ALL", dry_run=True)
+    opens = {"TQQQ": 50.0, "SOXL": 30.0, "QQQ5_L": 20.0, "SOXL4_L": 10.0, "SMH3_L": 15.0}
+    r1 = execute_ibkr_paper_session(snap_path, opens, "2026-12-28", ledger_path=led_path, market_filter="ALL", dry_run=True)
     assert r1["mode"] == "DRY_RUN"
     assert r1["orders_executed"] == 2
     assert r1["holdings"]["TQQQ"] > 0 and r1["holdings"]["QQQ5_L"] > 0
@@ -101,7 +102,7 @@ def test_ibkr_broker_supports_all_5_us_uk_assets_and_slippage_audit(tmp_path: Pa
     assert r1["slippage_summary"]["uk_avg_bps"] == 25.0
 
     # Re-running same date MUST be idempotent (0 duplicate orders)
-    r2 = execute_ibkr_paper_session(snap_path, ledger_path=led_path, market_filter="ALL", dry_run=True)
+    r2 = execute_ibkr_paper_session(snap_path, opens, "2026-12-28", ledger_path=led_path, market_filter="ALL", dry_run=True)
     assert r2["orders_executed"] == 0
 
 

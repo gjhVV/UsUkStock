@@ -9,9 +9,9 @@ Execution Guardrails:
 1. Session-Aware Routing via MarketClock (routes UK orders only in UK window, US in US window).
 2. Sell-First Capital Recycling (reduces exposure before allocating freed cash to buys).
 3. 12% Rebalance Deadband (prevents micro-churn & saves LSE 25bp spread).
-4. +/-15bp Marketable Limit Collar + +6% Gap-Up Chase Guard.
-5. Realized Slippage Feedback Audit (`signal_close` vs `fill_price` in bps) persisted in
-   `data/ibkr_paper_ledger.json` for direct comparison against backtest cost assumptions.
+4. +/-15bp Marketable Limit Collar + +6% Gap-Up Chase Guard (order plan only; off in the simulated ledger).
+5. T+1 open fills, like the backtest: `realized_slippage_bps` is measured against the session open and
+   the signal-close-to-open move is kept apart as `overnight_gap_bps` in `data/ibkr_paper_ledger.json`.
 """
 
 from __future__ import annotations
@@ -185,11 +185,11 @@ def build_ibkr_rebalance_plan(
     return plans
 
 
-def compute_realized_slippage_bps(side: str, signal_price: float, fill_price: float) -> float:
+def compute_realized_slippage_bps(side: str, ref_price: float, fill_price: float) -> float:
     """Positive bps = adverse slippage (paid more on BUY or received less on SELL)."""
-    if signal_price <= 0.0 or fill_price <= 0.0:
+    if ref_price <= 0.0 or fill_price <= 0.0:
         return 0.0
-    raw = ((fill_price / signal_price) - 1.0) * 10000.0
+    raw = ((fill_price / ref_price) - 1.0) * 10000.0
     return round(raw if side == "BUY" else -raw, 2)
 
 
@@ -250,11 +250,17 @@ class IBKRClientPortalClient:
 
 def execute_ibkr_paper_session(
     snapshot_path: Path,
+    open_prices: Dict[str, float],
+    session_date: str,
     ledger_path: Path = IBKR_LEDGER_PATH,
     market_filter: str = "ALL",
     dry_run: Optional[bool] = None,
 ) -> Dict[str, Any]:
-    """Execute idempotent 5-asset US+UK IBKR rebalance (safe DRY_RUN default when gateway unset)."""
+    """Execute idempotent 5-asset US+UK IBKR rebalance (safe DRY_RUN default when gateway unset).
+
+    Fills at `open_prices` of `session_date`, which must be later than the signal's `market_date`.
+    An asset without an open price is left for a later run.
+    """
     snapshot = json.loads(snapshot_path.read_text(encoding="utf-8"))
     market_date = str((snapshot.get("meta") or {}).get("market_date", ""))
     ledger = load_ibkr_ledger(ledger_path)
@@ -275,6 +281,8 @@ def execute_ibkr_paper_session(
         cash_usd=float(ledger.get("cash_usd", 100_000.0)),
         holdings=ledger.get("holdings") or {},
         market_filter=market_filter,
+        live_prices=open_prices,
+        max_gap_up_pct=math.inf,  # the backtest buys gap-up opens too, so the ledger must not skip them
     )
 
     executed: List[Dict[str, Any]] = []
@@ -284,10 +292,13 @@ def execute_ibkr_paper_session(
     for plan in plans:
         if (market_date, plan.asset_key) in already_keys:
             continue
+        open_px = open_prices.get(plan.asset_key)
+        if open_px is None or session_date <= market_date:
+            continue
         # Realistic simulated fill price reflects expected market spread (10bp US / 25bp UK)
         spread_frac = plan.expected_cost_bps / 10000.0
         fill_px = round(
-            plan.signal_price * (1.0 + spread_frac if plan.side == "BUY" else 1.0 - spread_frac),
+            open_px * (1.0 + spread_frac if plan.side == "BUY" else 1.0 - spread_frac),
             4,
         )
         qty = plan.qty
@@ -305,10 +316,13 @@ def execute_ibkr_paper_session(
             cash += qty * fill_px
             holdings[plan.asset_key] = int(holdings.get(plan.asset_key, 0)) - qty
 
-        slip_bps = compute_realized_slippage_bps(plan.side, plan.signal_price, fill_px)
+        slip_bps = compute_realized_slippage_bps(plan.side, open_px, fill_px)
         rec = {
             **plan.to_dict(),
             "market_date": market_date,
+            "fill_date": session_date,
+            "open_price": round(open_px, 4),
+            "overnight_gap_bps": compute_realized_slippage_bps(plan.side, plan.signal_price, open_px),
             "executed_qty": qty,
             "fill_price": fill_px,
             "est_value_usd": round(qty * fill_px, 2),
