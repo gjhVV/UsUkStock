@@ -922,8 +922,23 @@ function renderEvolution() {
     </div>
     <div class="card panel-block">
       <div class="muted-sm">Walk-Forward AI 3종 앙상블 (${ml.model_status})</div>
-      <div class="mono" style="font-size:1.35rem;font-weight:700;margin:6px 0">AUC ${ml.oos_auc.toFixed(3)} · Brier ${ml.oos_brier.toFixed(3)}</div>
-      <div class="muted-sm">${ml.status_reason}</div>
+      ${(() => {
+        const hasBss = typeof ml.oos_brier_skill === "number" && Number.isFinite(ml.oos_brier_skill);
+        const bssHtml = hasBss
+          ? ` · <span class="${ml.oos_brier_skill > 0 ? "pos" : "neg"}">BSS ${ml.oos_brier_skill >= 0 ? "+" : ""}${ml.oos_brier_skill.toFixed(3)}</span>`
+          : "";
+        const metaBssHtml = typeof ml.meta_oos_brier_skill === "number" && Number.isFinite(ml.meta_oos_brier_skill)
+          ? ` · <span class="${ml.meta_oos_brier_skill > 0 ? "pos" : "neg"}">BSS ${ml.meta_oos_brier_skill >= 0 ? "+" : ""}${ml.meta_oos_brier_skill.toFixed(3)}</span>`
+          : "";
+        const metaLine = typeof ml.meta_oos_auc === "number" && Number.isFinite(ml.meta_oos_auc)
+          ? `<div class="muted-sm mono" style="margin-top:4px">Meta-ML (${ml.meta_status || "ACTIVE"}): AUC ${ml.meta_oos_auc.toFixed(3)}${metaBssHtml}</div>`
+          : "";
+        return `
+          <div class="mono" style="font-size:1.25rem;font-weight:700;margin:6px 0">AUC ${ml.oos_auc.toFixed(3)} · Brier ${ml.oos_brier.toFixed(3)}${bssHtml}</div>
+          <div class="muted-sm">${ml.status_reason}</div>
+          ${metaLine}
+        `;
+      })()}
     </div>
     <div class="card panel-block">
       <div class="muted-sm">승격 가드레일 판정 사유</div>

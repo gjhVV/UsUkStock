@@ -339,3 +339,99 @@ def test_ai_overlays_and_drift_detector():
     feat_drift.iloc[-1, feat_drift.columns.get_loc("vix_term_ratio")] = 1.08
     drift_info = detect_regime_drift(feat_drift, oos_brier=0.22)
     assert drift_info["drift_alert"] is True
+
+
+def test_ml_live_fit_respects_max_train_window():
+    """Live model fit must use the same rolling max_train_window and embargo as walk-forward."""
+    from usuk_quant.evolution.ml_predictor import (
+        _live_train_mask,
+        run_purged_walk_forward_meta_ml,
+    )
+    from usuk_quant.indicators.quant_signals import ML_FEATURE_COLS
+
+    # 1. Exact boundary check on _live_train_mask
+    y = np.ones(1000, dtype=float)
+    y[-20:] = np.nan
+    mask = _live_train_mask(y, warmup=100, embargo_gap=20, max_train_window=300)
+    idx = np.where(mask)[0]
+    assert int(idx[0]) == 680 and int(idx[-1]) == 979 and len(idx) == 300
+    # Larger embargo than horizon is still honored
+    mask_emb = _live_train_mask(y, warmup=100, embargo_gap=35, max_train_window=300)
+    idx_emb = np.where(mask_emb)[0]
+    assert int(idx_emb[0]) == 665 and int(idx_emb[-1]) == 964 and len(idx_emb) == 300
+
+    # 2. Perturbing features & prices strictly older than live_train_start must not affect live fit
+    raw = _make_mock_universe(periods=900)
+    asset = ASSET_BY_KEY["TQQQ"]
+    feat = build_asset_feature_frame(asset, raw["TQQQ"], raw)
+    max_win = 260
+    cutoff_primary = len(feat) - 20 - max_win  # rows < cutoff_primary are outside rolling window
+    cutoff_meta = len(feat) - 10 - max_win
+
+    feat_old_perturbed = feat.copy()
+    feat_cols = [c for c, _ in ML_FEATURE_COLS if c in feat_old_perturbed.columns]
+    # Perturb rows strictly before both cutoffs (margin of 25 rows so forward labels never cross cutoff)
+    safe_end = min(cutoff_primary, cutoff_meta) - 25
+    feat_old_perturbed.iloc[:safe_end, [feat_old_perturbed.columns.get_loc(c) for c in feat_cols]] *= -3.5
+    feat_old_perturbed.iloc[:safe_end, feat_old_perturbed.columns.get_loc("u_close")] *= 0.25
+
+    ml_a = run_purged_walk_forward_ml(feat, leverage=3.0, min_train_rows=200, retrain_step=120, max_train_window=max_win)
+    ml_b = run_purged_walk_forward_ml(feat_old_perturbed, leverage=3.0, min_train_rows=200, retrain_step=120, max_train_window=max_win)
+    assert ml_a.feature_importances == ml_b.feature_importances
+    assert ml_a.latest_top_drivers == ml_b.latest_top_drivers
+    if ml_a.model_status == ml_b.model_status:
+        assert ml_a.probs[-1] == pytest.approx(ml_b.probs[-1], abs=1e-12)
+
+    meta_a = run_purged_walk_forward_meta_ml(feat, leverage=3.0, min_train_rows=180, retrain_step=120, max_train_window=max_win)
+    meta_b = run_purged_walk_forward_meta_ml(feat_old_perturbed, leverage=3.0, min_train_rows=180, retrain_step=120, max_train_window=max_win)
+    if meta_a.model_status == meta_b.model_status:
+        assert meta_a.probs[-1] == pytest.approx(meta_b.probs[-1], abs=1e-12)
+
+
+def test_ml_brier_skill_score_and_summary_contract():
+    """BSS is computed accurately against base rate, exported in summaries, and validated."""
+    from usuk_quant.evolution.ml_predictor import (
+        _compute_brier_skill,
+        run_purged_walk_forward_meta_ml,
+    )
+    from usuk_quant.pipeline import validate_snapshot_invariants
+
+    # Exact arithmetic check: base_rate=0.80 -> naive_brier=0.16; brier=0.12 -> BSS=+0.25
+    y_bin = np.array([1, 1, 1, 1, 0] * 10, dtype=int)
+    base_rate, bss = _compute_brier_skill(y_bin, oos_brier=0.12)
+    assert base_rate == pytest.approx(0.80, abs=1e-9)
+    assert bss == pytest.approx(0.25, abs=1e-9)
+
+    # Worse than constant base rate yields negative BSS
+    _, neg_bss = _compute_brier_skill(y_bin, oos_brier=0.18)
+    assert neg_bss == pytest.approx(-0.125, abs=1e-9)
+
+    # Degenerate single-class array returns 0.0 skill without division-by-zero
+    br_deg, bss_deg = _compute_brier_skill(np.ones(10, dtype=int), oos_brier=0.05)
+    assert br_deg == 1.0 and bss_deg == 0.0
+
+    raw = _make_mock_universe(periods=720)
+    asset = ASSET_BY_KEY["TQQQ"]
+    feat = build_asset_feature_frame(asset, raw["TQQQ"], raw)
+    ml = run_purged_walk_forward_ml(feat, leverage=3.0, min_train_rows=200, retrain_step=120)
+    meta = run_purged_walk_forward_meta_ml(feat, leverage=3.0, min_train_rows=180, retrain_step=120)
+
+    ml_d = ml.to_summary_dict()
+    meta_d = meta.to_summary_dict()
+    assert 0.0 <= ml_d["oos_base_rate"] <= 1.0 and math.isfinite(ml_d["oos_brier_skill"])
+    assert 0.0 <= meta_d["meta_oos_base_rate"] <= 1.0 and math.isfinite(meta_d["meta_oos_brier_skill"])
+    if ml.model_status == "ACTIVE":
+        assert "BSS=" in ml.status_reason
+
+    snap_path = DATA_DIR / "dashboard_snapshot.json"
+    if snap_path.exists():
+        snap = json.loads(snap_path.read_text(encoding="utf-8"))
+        bad_bss = json.loads(json.dumps(snap))
+        bad_bss["assets"]["TQQQ"]["ml_report"]["oos_brier_skill"] = float("nan")
+        with pytest.raises(ValueError, match="oos_brier_skill"):
+            validate_snapshot_invariants(bad_bss)
+        bad_br = json.loads(json.dumps(snap))
+        bad_br["assets"]["TQQQ"]["ml_report"]["oos_base_rate"] = 1.5
+        with pytest.raises(ValueError, match="oos_base_rate"):
+            validate_snapshot_invariants(bad_br)
+

@@ -550,6 +550,17 @@ def validate_snapshot_invariants(snapshot: Dict[str, Any]) -> None:
             violations.append(f"{key}: invalid target_weight_pct={w}")
         if not isinstance(prob, (int, float)) or not math.isfinite(prob) or not (0.0 <= prob <= 100.0):
             violations.append(f"{key}: invalid ai_win_prob_pct={prob}")
+        ml_rep = a.get("ml_report") or {}
+        for fld in ("oos_brier_skill", "meta_oos_brier_skill"):
+            if fld in ml_rep:
+                val = ml_rep[fld]
+                if not isinstance(val, (int, float)) or not math.isfinite(val):
+                    violations.append(f"{key}.ml_report: invalid {fld}={val}")
+        for fld in ("oos_base_rate", "meta_oos_base_rate"):
+            if fld in ml_rep:
+                val = ml_rep[fld]
+                if not isinstance(val, (int, float)) or not math.isfinite(val) or not (0.0 <= val <= 1.0):
+                    violations.append(f"{key}.ml_report: invalid {fld}={val}")
         for span in ("actual_backtest", "extended_backtest"):
             alpha = ((a.get(span) or {}).get("metrics") or {}).get("alpha_cagr_pct")
             if not isinstance(alpha, (int, float)) or not math.isfinite(alpha):

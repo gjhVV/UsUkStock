@@ -82,6 +82,13 @@
 - **첫 심사(2026-12-28 시세)**: 승격 0건. PBO는 TQQQ `20.9%`, SOXL `11.8%`, QQQ5.L `28.7%`, SOXL.L `10.4%`, SMH3.L `18.2%`(평균 `18%`). TQQQ 후보는 OOS CAGR `41.7%`로 Champion `33.0%`보다 높지만 PBO가 한도를 근소하게 넘어 탈락, 나머지는 OOS에서 200일선을 이기지 못함.
 - **주의**: 한도에 근접한 TQQQ를 통과시키려고 한도·격자·구간 분할 수를 바꾸거나, 통과할 때까지 날마다 다시 심사하지 말 것. 현 Champion과 일간 신호는 이 변경의 영향을 받지 않음.
 
+### 15. ML 최종 실전 학습 창 통일 (`max_train_window=1500`) + Brier Skill Score(BSS) 투명 노출 (2026-12-30)
+- **배경**: ML 시스템 정밀 점검에서 두 가지 구조적 문제가 확인됨. (1) 워크포워드 검증 구간(`probs[:-1]`)은 최근 `1,500`거래일(약 6년) 롤링 창으로 학습하는 반면, 오늘 실전 예측(`probs[-1]`)은 제한 없이 16년 전체를 학습해 하루 만에 확률이 `+11.8%p ~ +22.1%p` 낙관 점프함. (2) Primary ML(20일 안전복리)의 `y=1` 기본비율이 `71~85%`로 쏠려 있어 절대 Brier(`0.129~0.211`)만 보면 양호해 보이지만, 기본비율 상수 예측 대비 Brier Skill Score(`BSS`)는 5종목 모두 음수(`-0.007 ~ -0.031`)인 반면 10일 손절생존 Meta-ML은 전 종목 `BSS +0.110 ~ +0.175`로 뚜렷한 예측력을 보임.
+- **결정**:
+  1. Primary ML·Meta-ML의 최종 실전 학습에도 워크포워드와 동일한 `max_train_window=1500` 및 `max(horizon, embargo)` 엠바고를 적용([`ml_predictor.py`](../src/usuk_quant/evolution/ml_predictor.py)의 `_live_train_mask`).
+  2. 스냅샷(`ml_report`)과 진화 탭 UI([`app.js`](../assets/app.js))에 `oos_base_rate`, `oos_brier_skill`, `meta_oos_base_rate`, `meta_oos_brier_skill`을 함께 기록·표시하고 `validate_snapshot_invariants`로 검증([`pipeline.py`](../src/usuk_quant/pipeline.py)).
+  3. 현 Champion 고정 원칙(9번)에 따라 `ACTIVE/SHADOW` 게이트 임계값 자체는 바꾸지 않고, `BSS <= 0` 시 사유 문구에 `기본비율 대비 캘리브레이션 주의`를 병기해 착시를 차단.
+
 ---
 
 ## Hypothesis Registry (가설 사전등록 · 실증 판정 원장)
