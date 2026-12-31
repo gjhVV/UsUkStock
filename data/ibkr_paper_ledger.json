@@ -2,20 +2,20 @@
   "broker": "IBKR",
   "mode": "DRY_RUN",
   "initial_cash_usd": 100000.0,
-  "cash_usd": 24361.56,
+  "cash_usd": 92379.47,
   "holdings": {
     "TQQQ": 0,
     "SOXL": 0,
-    "QQQ5_L": 59817,
+    "QQQ5_L": 0,
     "SOXL4_L": 0,
     "SMH3_L": 0
   },
-  "last_updated": "2026-12-30T20:54:00Z",
+  "last_updated": "2026-12-31T09:50:13Z",
   "slippage_summary": {
-    "total_fills": 4,
-    "avg_slippage_bps": 17.49,
+    "total_fills": 5,
+    "avg_slippage_bps": 19.08,
     "us_avg_bps": 10.0,
-    "uk_avg_bps": 24.98
+    "uk_avg_bps": 25.13
   },
   "history": [
     {
@@ -105,6 +105,31 @@
       "realized_slippage_bps": 25.2,
       "status": "DRY_RUN_FILLED",
       "timestamp_utc": "2026-12-30T16:10:37Z"
+    },
+    {
+      "asset_key": "QQQ5_L",
+      "symbol": "QQQ5",
+      "market": "UK",
+      "exchange": "LSEETF",
+      "side": "SELL",
+      "qty": 59817,
+      "signal_price": 1.176,
+      "limit_price": 1.1383,
+      "est_value_usd": 68017.91,
+      "current_weight_pct": 73.7,
+      "target_weight_pct": 0.0,
+      "delta_weight_pct": -73.7,
+      "expected_cost_bps": 25.0,
+      "reason": "BEAR_DEFENSE_CASH (74%→0%)",
+      "market_date": "2026-12-30",
+      "fill_date": "2026-12-31",
+      "open_price": 1.14,
+      "overnight_gap_bps": 306.12,
+      "executed_qty": 59817,
+      "fill_price": 1.1371,
+      "realized_slippage_bps": 25.44,
+      "status": "DRY_RUN_FILLED",
+      "timestamp_utc": "2026-12-31T09:50:13Z"
     }
   ]
 }
