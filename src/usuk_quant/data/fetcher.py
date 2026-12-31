@@ -166,6 +166,30 @@ def parse_yahoo_chart_payload(payload: dict, ticker: str = "") -> pd.DataFrame:
     return df
 
 
+def parse_session_open(payload: dict, session_date: str) -> Optional[float]:
+    """Raw traded open of `session_date`, or None. Never substitutes another price for a missing open."""
+    res = ((payload.get("chart") or {}).get("result") or [{}])[0]
+    quote = ((res.get("indicators") or {}).get("quote") or [{}])[0]
+    for ts, open_px, volume in zip(res.get("timestamp") or [], quote.get("open") or [], quote.get("volume") or []):
+        if datetime.fromtimestamp(int(ts), tz=timezone.utc).strftime("%Y-%m-%d") != session_date:
+            continue
+        # Yahoo repeats the previous price as "open" on bars without a trade
+        return float(open_px) if open_px and volume else None
+    return None
+
+
+def fetch_session_open(ticker: str, session_date: str) -> Optional[float]:
+    """Today's official open from Yahoo (uncached); None when it is not available yet."""
+    url = f"https://query1.finance.yahoo.com/v8/finance/chart/{ticker}?range=5d&interval=1d"
+    try:
+        resp = requests.get(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"}, timeout=15)
+        resp.raise_for_status()
+        return parse_session_open(resp.json(), session_date)
+    except (requests.RequestException, ValueError) as exc:
+        print(f"{ticker} 시가 조회 실패: {exc}")
+        return None
+
+
 def _clean_extreme_bad_ticks(df: pd.DataFrame, ticker: str = "") -> pd.DataFrame:
     """Repair isolated single-bar Yahoo bad ticks (e.g. 10x price typo that immediately reverts)."""
     if len(df) < 5:

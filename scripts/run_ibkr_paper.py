@@ -13,6 +13,8 @@ from typing import Optional
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
+from usuk_quant.config import TARGET_ASSETS  # noqa: E402
+from usuk_quant.data.fetcher import fetch_session_open  # noqa: E402
 from usuk_quant.execution.ibkr_broker import execute_ibkr_paper_session  # noqa: E402
 from usuk_quant.pipeline import DASHBOARD_SNAPSHOT_PATH  # noqa: E402
 from usuk_quant.scheduler.market_clock import is_market_open  # noqa: E402
@@ -35,13 +37,23 @@ def main() -> int:
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
 
-    market_filter = tradable_market(args.market, datetime.now(timezone.utc))
+    now_utc = datetime.now(timezone.utc)
+    market_filter = tradable_market(args.market, now_utc)
     if market_filter is None:
         print(f"요청 시장({args.market})이 모두 폐장 중이라 체결하지 않고 장부를 그대로 둡니다.")
         return 0
 
+    session_date = now_utc.strftime("%Y-%m-%d")
+    traded = [a for a in TARGET_ASSETS if market_filter in ("ALL", a.market)]
+    fetched = {a.key: fetch_session_open(a.ticker, session_date) for a in traded}
+    opens = {key: px for key, px in fetched.items() if px is not None}
+    if len(opens) < len(fetched):
+        print(f"당일 시가가 아직 없어 이번에는 체결하지 않는 종목: {sorted(set(fetched) - set(opens))}")
+
     res = execute_ibkr_paper_session(
         snapshot_path=args.snapshot,
+        open_prices=opens,
+        session_date=session_date,
         market_filter=market_filter,
         dry_run=True if args.dry_run else None,
     )
