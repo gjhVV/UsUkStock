@@ -6,14 +6,26 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
+from typing import Optional
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 from usuk_quant.execution.ibkr_broker import execute_ibkr_paper_session  # noqa: E402
 from usuk_quant.pipeline import DASHBOARD_SNAPSHOT_PATH  # noqa: E402
-from usuk_quant.scheduler.market_clock import get_market_clock_status  # noqa: E402
+from usuk_quant.scheduler.market_clock import is_market_open  # noqa: E402
+
+
+def tradable_market(requested: str, now_utc: datetime) -> Optional[str]:
+    """Narrow the requested market to the exchanges open right now; None when nothing can trade."""
+    wanted = ("US", "UK") if requested in ("AUTO", "ALL") else (requested,)
+    exchanges = {"US": "XNYS", "UK": "XLON"}
+    open_now = [m for m in wanted if is_market_open(exchanges[m], now_utc)]
+    if not open_now:
+        return None
+    return "ALL" if len(open_now) == 2 else open_now[0]
 
 
 def main() -> int:
@@ -23,15 +35,10 @@ def main() -> int:
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
 
-    market_filter = args.market
-    if market_filter == "AUTO":
-        clk = get_market_clock_status()
-        if clk.uk_open and not clk.us_open:
-            market_filter = "UK"
-        elif clk.us_open and not clk.uk_open:
-            market_filter = "US"
-        else:
-            market_filter = "ALL"
+    market_filter = tradable_market(args.market, datetime.now(timezone.utc))
+    if market_filter is None:
+        print(f"요청 시장({args.market})이 모두 폐장 중이라 체결하지 않고 장부를 그대로 둡니다.")
+        return 0
 
     res = execute_ibkr_paper_session(
         snapshot_path=args.snapshot,
