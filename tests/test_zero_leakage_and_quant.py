@@ -435,3 +435,67 @@ def test_ml_brier_skill_score_and_summary_contract():
         with pytest.raises(ValueError, match="oos_base_rate"):
             validate_snapshot_invariants(bad_br)
 
+
+
+def test_daily_publish_isolated_and_only_after_validation(tmp_path, monkeypatch):
+    from usuk_quant import pipeline
+
+    raw = _make_mock_universe(periods=420)
+    for asset in TARGET_ASSETS:
+        raw[asset.ticker] = raw[asset.underlying].copy()
+    monkeypatch.setattr(pipeline, "fetch_all_market_data", lambda **kw: raw)
+    registry = tmp_path / "champions.json"
+    registry.write_bytes((DATA_DIR / registry.name).read_bytes())
+    snapshot_path = tmp_path / "dashboard_snapshot.json"
+    snapshot_path.write_text('{"assets": {}}')
+    original = {p.name: p.read_bytes() for p in tmp_path.iterdir()}
+    args = dict(evolve=False, champions_path=registry, output_path=snapshot_path)
+
+    def reject(snapshot):
+        assert len(snapshot["signal_ledger_tail"]) == len(TARGET_ASSETS)
+        assert snapshot["forward_live"]["recorded_days"] == 1
+        raise ValueError("Rejected before publication")
+
+    with monkeypatch.context() as m:
+        m.setattr(pipeline, "validate_snapshot_invariants", reject)
+        with pytest.raises(ValueError, match="Rejected before publication"):
+            pipeline.run_full_pipeline(**args)
+    assert {p.name: p.read_bytes() for p in tmp_path.iterdir()} == original
+
+    snapshot = pipeline.run_full_pipeline(**args)
+    assert json.loads(snapshot_path.read_text())["forward_live"] == snapshot["forward_live"]
+    assert registry.read_bytes() == original[registry.name]
+    assert len((tmp_path / "signal_ledger.jsonl").read_text().splitlines()) == len(TARGET_ASSETS)
+    assert len((tmp_path / "evolution_history.jsonl").read_text().splitlines()) == 1
+
+
+def test_daily_mode_never_searches_when_a_frozen_champion_is_missing(tmp_path, monkeypatch):
+    from usuk_quant import pipeline
+
+    raw = _make_mock_universe(periods=420)
+    for asset in TARGET_ASSETS:
+        raw[asset.ticker] = raw[asset.underlying].copy()
+    monkeypatch.setattr(pipeline, "fetch_all_market_data", lambda **kw: raw)
+    monkeypatch.setattr(pipeline, "evolve_asset_strategy", lambda **kw: pytest.fail("unexpected strategy search"))
+    with pytest.raises(ValueError, match="Missing frozen champions.*TQQQ"):
+        pipeline.run_full_pipeline(evolve=False, output_path=tmp_path / "snapshot.json", champions_path=tmp_path / "absent.json")
+    assert not list(tmp_path.iterdir())
+
+
+def test_parallel_model_fits_match_serial_predictions_by_asset(monkeypatch):
+    from usuk_quant import pipeline
+
+    raw = _make_mock_universe(periods=812)
+    raw["SOXL"] = raw["SOXX"].copy()
+    assets = (ASSET_BY_KEY["SOXL"], ASSET_BY_KEY["TQQQ"])
+    features = {a.key: build_asset_feature_frame(a, raw[a.ticker], raw) for a in assets}
+    monkeypatch.setattr(pipeline, "cpu_count", lambda: 1)
+    serial = pipeline._fit_models(features, assets)
+    monkeypatch.setattr(pipeline, "cpu_count", lambda: 2)
+    parallel = pipeline._fit_models(features, assets)
+    for before, after in zip(serial, parallel, strict=True):
+        assert list(after) == [a.key for a in assets]
+        for key, report in before.items():
+            assert report.oos_samples > 0
+            assert report.to_summary_dict() == after[key].to_summary_dict()
+            np.testing.assert_allclose(report.probs, after[key].probs, rtol=0, atol=1e-12)

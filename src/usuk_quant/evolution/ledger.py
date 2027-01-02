@@ -22,10 +22,8 @@ def _read_jsonl(path: Path) -> List[Dict[str, Any]]:
             line = line.strip()
             if not line:
                 continue
-            try:
-                rows.append(json.loads(line))
-            except json.JSONDecodeError:
-                continue
+            # Never truncate a damaged audit trail during a rerun.
+            rows.append(json.loads(line))
     return rows
 
 
@@ -33,7 +31,7 @@ def _write_jsonl(path: Path, rows: List[Dict[str, Any]]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "w", encoding="utf-8") as f:
         for r in rows:
-            f.write(json.dumps(r, ensure_ascii=False) + "\n")
+            f.write(json.dumps(r, ensure_ascii=False, allow_nan=False) + "\n")
 
 
 def record_daily_signals(
@@ -41,11 +39,10 @@ def record_daily_signals(
     path: Path = SIGNAL_LEDGER_PATH,
     max_rows: int = 2000,
 ) -> List[Dict[str, Any]]:
-    """Idempotently upsert today's live signals keyed by (date, asset_key)."""
-    existing = _read_jsonl(path)
-    by_id = {(r.get("date"), r.get("asset_key")): r for r in existing}
-    for sig in signals:
-        by_id[(sig.get("date"), sig.get("asset_key"))] = sig
+    """Freeze the first declaration for each asset and trading date."""
+    by_id = {}
+    for sig in _read_jsonl(path) + signals:
+        by_id.setdefault((sig["date"], sig["asset_key"]), sig)
 
     merged = sorted(by_id.values(), key=lambda r: (str(r.get("date", "")), str(r.get("asset_key", ""))))
     if len(merged) > max_rows:
