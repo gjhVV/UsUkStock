@@ -11,6 +11,7 @@ const STATE = {
   evoAsset: "TQQQ",
   evoSubview: "research",
   portKey: "master_us_uk",
+  capitalDialSpan: "oos",
   simCapital: 10000,
   simCurrency: "USD",
   charts: {},
@@ -1395,7 +1396,172 @@ function renderPortfolio() {
     allocWrap.appendChild(div);
   });
 
+  renderCapitalDial();
   renderInverseLane();
+}
+
+function renderCapitalDial() {
+  const emptyEl = document.getElementById("dial-empty-note");
+  const contentEl = document.getElementById("dial-content");
+  const tbody = document.querySelector("#dial-table tbody");
+  const subEl = document.getElementById("dial-subtitle");
+  if (!emptyEl || !contentEl || !tbody) return;
+
+  const master = (STATE.snapshot.portfolios || {}).master_us_uk || {};
+  const dial = master.capital_dial;
+  const span = STATE.capitalDialSpan === "full" ? "full" : "oos";
+  const rows = dial && Array.isArray(dial[span]) ? dial[span] : [];
+
+  document.querySelectorAll("#dial-span-toggle .seg-btn").forEach((b) => {
+    b.classList.toggle("is-active", b.dataset.span === span);
+  });
+
+  if (!dial || rows.length === 0) {
+    destroyChart("capitalDial");
+    emptyEl.style.display = "block";
+    contentEl.style.display = "none";
+    tbody.innerHTML = "";
+    return;
+  }
+
+  emptyEl.style.display = "none";
+  contentEl.style.display = "";
+
+  if (subEl) {
+    const spanTxt = span === "oos"
+      ? `OOS 구간 (${dial.oos_since || "—"}~)`
+      : `전체 구간 (${master.start_date || "—"} ~ ${master.end_date || "—"})`;
+    subEl.textContent = `${spanTxt} · 계좌에서 이 신호에 배정하는 자금 비율(f)과 나머지 안전현금(BIL) 조합 (기본 강조 f=50%)`;
+  }
+
+  const cap = STATE.simCapital;
+  const unit = STATE.simCurrency === "USD" ? "$" : "₩";
+  const suf = STATE.simCurrency === "USD" ? "" : "만";
+
+  // Sort by fraction ascending so curve connects smoothly from low-risk to high-risk
+  const sorted = [...rows].sort((a, b) => Number(a.f) - Number(b.f));
+  const bench = dial.benchmark_qqq_hold;
+  const showBench = span === "oos" && bench && Number.isFinite(Number(bench.cagr_oos)) && Number.isFinite(Number(bench.mdd_oos));
+
+  const points = sorted.map((r) => ({ x: Number(r.mdd), y: Number(r.cagr), f: Number(r.f) }));
+  const datasets = [
+    {
+      label: "투입 비율 곡선 (f%)",
+      data: points,
+      showLine: true,
+      borderColor: "#38bdf8",
+      backgroundColor: "rgba(56, 189, 248, 0.25)",
+      borderWidth: 2.2,
+      tension: 0.15,
+      pointRadius: points.map((p) => (p.f === 50 ? 8 : 5)),
+      pointHoverRadius: points.map((p) => (p.f === 50 ? 10 : 7)),
+      pointBackgroundColor: points.map((p) => (p.f === 50 ? "#f59e0b" : "#38bdf8")),
+      pointBorderColor: points.map((p) => (p.f === 50 ? "#fef3c7" : "#0f172a")),
+      pointBorderWidth: points.map((p) => (p.f === 50 ? 2.2 : 1.5)),
+    },
+  ];
+  if (showBench) {
+    datasets.push({
+      label: "QQQ 단순보유 (OOS 기준점)",
+      data: [{ x: Number(bench.mdd_oos), y: Number(bench.cagr_oos), f: "QQQ" }],
+      showLine: false,
+      pointStyle: "rectRot",
+      pointRadius: 7,
+      pointHoverRadius: 9,
+      pointBackgroundColor: "#94a3b8",
+      pointBorderColor: "#e2e8f0",
+      pointBorderWidth: 1.6,
+    });
+  }
+
+  const labelPlugin = {
+    id: "capitalDialPointLabels",
+    afterDatasetsDraw(chart) {
+      const { ctx } = chart;
+      ctx.save();
+      ctx.font = "600 11px ui-monospace, SFMono-Regular, Menlo, monospace";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "bottom";
+      chart.data.datasets.forEach((ds, di) => {
+        const meta = chart.getDatasetMeta(di);
+        if (meta.hidden) return;
+        meta.data.forEach((el, idx) => {
+          const pt = ds.data[idx];
+          const text = pt.f === "QQQ" ? "QQQ B&H" : `${pt.f}%`;
+          ctx.fillStyle = pt.f === 50 ? "#fbbf24" : pt.f === "QQQ" ? "#cbd5e1" : "#e2e8f0";
+          ctx.fillText(text, el.x, el.y - (pt.f === 50 ? 10 : 7));
+        });
+      });
+      ctx.restore();
+    },
+  };
+
+  destroyChart("capitalDial");
+  STATE.charts.capitalDial = new Chart(document.getElementById("chart-capital-dial"), {
+    type: "scatter",
+    data: { datasets },
+    plugins: [labelPlugin],
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: {
+        legend: { labels: { color: "#cbd5e1", boxWidth: 12, font: { size: 11 } } },
+        tooltip: {
+          callbacks: {
+            label(ctx) {
+              const p = ctx.raw;
+              const tag = p.f === "QQQ" ? "QQQ 단순보유" : `투입 비율 ${p.f}%`;
+              return `${tag}: CAGR ${fmtPct(p.y, 1)} · MDD ${fmtPct(p.x, 1, false)}`;
+            },
+          },
+        },
+      },
+      scales: {
+        x: {
+          title: { display: true, text: "최대 낙폭 MDD (%)", color: "#94a3b8", font: { size: 11 } },
+          ticks: { color: "#94a3b8", callback: (v) => `${v}%` },
+          grid: { color: "rgba(148,163,184,0.08)" },
+        },
+        y: {
+          title: { display: true, text: "연복리 CAGR (%)", color: "#94a3b8", font: { size: 11 } },
+          ticks: { color: "#94a3b8", callback: (v) => `${v}%` },
+          grid: { color: "rgba(148,163,184,0.08)" },
+        },
+      },
+    },
+  });
+
+  // Render table (descending by f so 100% -> 25% reads naturally)
+  tbody.innerHTML = "";
+  [...rows].sort((a, b) => Number(b.f) - Number(a.f)).forEach((r) => {
+    const f = Number(r.f);
+    const isDefault = f === 50;
+    const allocAmt = (cap * f) / 100.0;
+    const tr = document.createElement("tr");
+    if (isDefault) tr.className = "dial-row-highlight";
+    tr.innerHTML = `
+      <td class="mono"><strong>${f}%</strong>${isDefault ? ' <span class="badge-pill v-kept" style="margin-left:4px">기본</span>' : ""}</td>
+      <td class="num mono">${unit}${fmtNum(allocAmt, 0)}${suf}</td>
+      <td class="num ${clsSign(r.cagr)}"><strong>${fmtPct(Number(r.cagr), 1)}</strong></td>
+      <td class="num">${fmtPct(Number(r.mdd), 1, false)}</td>
+      <td class="num mono">${Number(r.sharpe).toFixed(2)}</td>
+      <td class="num mono">${Number(r.calmar).toFixed(2)}</td>
+    `;
+    tbody.appendChild(tr);
+  });
+
+  if (showBench) {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `
+      <td class="muted"><strong>QQQ 단순보유</strong> <span class="muted-sm">(OOS 기준)</span></td>
+      <td class="num mono muted">${unit}${fmtNum(cap, 0)}${suf}</td>
+      <td class="num ${clsSign(bench.cagr_oos)}">${fmtPct(Number(bench.cagr_oos), 1)}</td>
+      <td class="num">${fmtPct(Number(bench.mdd_oos), 1, false)}</td>
+      <td class="num mono">${Number(bench.sharpe_oos).toFixed(2)}</td>
+      <td class="num mono muted">${Number(bench.mdd_oos) < 0 ? (Number(bench.cagr_oos) / Math.abs(Number(bench.mdd_oos))).toFixed(2) : "—"}</td>
+    `;
+    tbody.appendChild(tr);
+  }
 }
 
 function renderInverseLane() {

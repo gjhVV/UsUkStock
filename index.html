@@ -20,7 +20,7 @@
     rel="stylesheet"
   />
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
-  <link rel="stylesheet" href="./assets/style.css?v=1.0.1" />
+  <link rel="stylesheet" href="./assets/style.css?v=1.0.2" />
 </head>
 <body>
   <!-- Top Macro Status Ribbon -->
@@ -583,6 +583,45 @@
         </div>
       </div>
 
+      <div class="card panel-block" style="margin-top: 20px;" id="capital-dial-card">
+        <div class="panel-header">
+          <div>
+            <h3>🎛️ 투입 비율 (위험 다이얼 · Master US+UK 통합 기준)</h3>
+            <p class="muted-sm" id="dial-subtitle">계좌에서 이 신호에 배정하는 자금 비율(f)과 나머지 안전현금(BIL) 조합의 CAGR·MDD 곡선 (기본 강조 f=50%)</p>
+          </div>
+          <div class="seg-control" id="dial-span-toggle">
+            <button class="seg-btn is-active" data-span="oos">OOS</button>
+            <button class="seg-btn" data-span="full">전체</button>
+          </div>
+        </div>
+        <div id="dial-empty-note" class="muted-sm" style="display:none;padding:20px 8px;text-align:center;">
+          위험 다이얼 데이터 준비 중
+        </div>
+        <div id="dial-content" class="chart-grid-2">
+          <div class="chart-box">
+            <canvas id="chart-capital-dial"></canvas>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table compact" id="dial-table">
+              <thead>
+                <tr>
+                  <th>투입 비율 (f)</th>
+                  <th class="num">배정 자금</th>
+                  <th class="num">CAGR</th>
+                  <th class="num">MDD</th>
+                  <th class="num">Sharpe</th>
+                  <th class="num">Calmar</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+        <p class="dial-note muted-sm">
+          투입 비율은 성능이 아니라 위험 다이얼입니다. 샤프는 비율과 무관하게 일정하며, 이는 초과수익의 증거가 아닙니다. 영국 종목 합성 구간이 수치를 높였을 수 있습니다.
+        </p>
+      </div>
+
       <div class="card panel-block" style="margin-top: 20px;" id="inverse-lane-card">
         <div class="panel-header">
           <div>
@@ -862,6 +901,6 @@
     </footer>
   </div>
 
-  <script src="./assets/app.js?v=1.0.1"></script>
+  <script src="./assets/app.js?v=1.0.2"></script>
 </body>
 </html>
