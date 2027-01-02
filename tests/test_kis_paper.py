@@ -507,3 +507,41 @@ def test_dry_run_cannot_change_a_pending_live_order(tmp_path):
     with pytest.raises(RuntimeError, match="DRY_RUN"):
         execute_paper_plan(tmp_path / "snap.json", path, now_utc=OPEN)
     assert path.read_bytes() == before
+
+
+def test_reconcile_tolerates_kis_whitespace_and_price_precision(tmp_path, monkeypatch):
+    client = _FakeVTS(100_000, {})
+    buy = _run_live(tmp_path, client, OPEN)["orders"][0]
+    base_row = _broker_row(buy["qty"], buy["qty"], 0, " 체결 ")
+    noisy_row = {
+        **base_row,
+        "ord_dt": f" {base_row['ord_dt']} ",
+        "pdno": " tqqq ",
+        "sll_buy_dvsn_cd": " 02 ",
+        "ft_ord_unpr3": f"{buy['limit_price']:.6f}",
+    }
+    monkeypatch.setattr(client, "fetch_us_orders", lambda *args: [noisy_row])
+    client.balance = (25_045.0, {"TQQQ": buy["qty"]})
+    _run_live(tmp_path, client, OPEN)
+    saved = json.loads((tmp_path / "ledger.json").read_text())["history"][0]
+    assert saved["status"] == "FILLED_KIS_VTS" and saved["executed_qty"] == buy["qty"]
+
+
+def test_check_vts_readonly_queries_without_orders_or_raw_odno(monkeypatch):
+    from usuk_quant.execution.kis_paper import check_vts_readonly
+
+    client = _FakeVTS(12_345.67, {"TQQQ": 10})
+    monkeypatch.setattr(
+        client,
+        "fetch_us_orders",
+        lambda start, end: [_broker_row(10, 10, 0, "체결", "000999888")],
+    )
+    info = check_vts_readonly(client=client, lookback_days=5, now_utc=OPEN)
+    assert info["mode"] == "READONLY_CHECK"
+    assert info["cash_usd"] == 12_345.67
+    assert info["holdings"] == {"TQQQ": 10, "SOXL": 0}
+    assert info["order_rows_checked"] == 1
+    assert info["observed_statuses"] == ["체결"]
+    assert not client.sent
+    assert "999888" not in json.dumps(info, ensure_ascii=False)
+
