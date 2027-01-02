@@ -3,26 +3,28 @@
 설계 핵심:
 1. 미국장(TQQQ->NASD, SOXL->AMEX)은 한투 모의투자(VTS) 해외주식 API로 실주문 실행,
    영국 LSE(QQQ5.L, SOXL.L, SMH3.L)는 한투 모의투자 미지원으로 로컬 SHADOW_PAPER 원장 동기화.
-2. 매도 우선(SELL -> BUY) 주문 정렬로 USD 예수금 확보 후 매수 실행.
+2. 매도 체결과 주문 가능 금액을 확인한 후에만 매도대금을 매수에 사용.
 3. 최소 리밸런싱 데드밴드(min_rebalance_delta), 지정가 슬리피지 버퍼(±15bp),
    과도한 갭상승 추격매수 차단(max_gap_up_pct), 스탑로스 강제청산, 원장 기반 중복주문 방지(멱등성).
-4. 기본값은 dry_run=True이며, KIS_APP_KEY 미설정 시에도 로컬 모의원장 시뮬레이션이 100% 동작.
+4. 기본값은 dry_run=True. 명시적인 VTS 실행은 계좌 설정과 유효한 잔고가 필요.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
 from dataclasses import asdict, dataclass
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import requests
 
 from usuk_quant.config import DATA_DIR
-from usuk_quant.scheduler.market_clock import is_market_open
+from usuk_quant.execution.paper_ledger import ledger_lock, read_ledger, write_ledger
+from usuk_quant.scheduler.market_clock import TZ_NEW_YORK, is_market_open
 
 VTS_BASE_URL = "https://openapivts.koreainvestment.com:29443"
 DEFAULT_LEDGER_PATH = DATA_DIR / "kis_paper_ledger.json"
@@ -106,7 +108,7 @@ class KISVTSClient:
         data = resp.json()
         tok = data.get("access_token")
         if not tok:
-            raise RuntimeError(f"KIS VTS token error: {data}")
+            raise RuntimeError("KIS VTS token error")
         self._token = str(tok)
         return self._token
 
@@ -137,95 +139,85 @@ class KISVTSClient:
         return str(resp.json().get("HASH", ""))
 
     def fetch_us_balance(self) -> Tuple[float, Dict[str, int]]:
-        """모의계좌 미국주식 잔고(예수금 USD, 보유수량 dict) 조회."""
+        """Read US positions without turning an error or a partial page into an empty account."""
         resp = requests.get(
             f"{VTS_BASE_URL}/uapi/overseas-stock/v1/trading/inquire-balance",
             headers=self._headers("VTTS3012R"),
             params={
-                "CANO": self.cano,
-                "ACNT_PRDT_CD": self.acnt_prdt_cd,
-                "OVRS_EXCG_CD": "NASD",
-                "TR_CRCY_CD": "USD",
-                "CTX_AREA_FK200": "",
-                "CTX_AREA_NK200": "",
+                "CANO": self.cano, "ACNT_PRDT_CD": self.acnt_prdt_cd,
+                "OVRS_EXCG_CD": "NASD", "TR_CRCY_CD": "USD",
+                "CTX_AREA_FK200": "", "CTX_AREA_NK200": "",
             },
             timeout=self.timeout,
         )
         resp.raise_for_status()
         data = resp.json()
-        holdings: Dict[str, int] = {}
-        for row in data.get("output1") or []:
-            sym = str(row.get("ovrs_pdno", "")).strip()
-            qty = int(float(row.get("ovrs_cblc_qty", 0) or 0))
-            if sym and qty > 0:
-                holdings[sym] = qty
-        raw_out2 = data.get("output2")
-        out2 = raw_out2[0] if isinstance(raw_out2, list) and raw_out2 else (raw_out2 if isinstance(raw_out2, dict) else {})
-        cash_usd = 0.0
+        if (str(data.get("rt_cd")) != "0" or not isinstance(data.get("output1"), list)
+                or resp.headers.get("tr_cont") in ("M", "F")):
+            raise RuntimeError("KIS 모의계좌 잔고 조회 실패 또는 불완전한 결과")
+        holdings = {}
+        for row in data["output1"]:
+            sym = row["ovrs_pdno"].strip()
+            qty = _quantity(row["ovrs_cblc_qty"])
+            if sym in holdings or not sym:
+                raise ValueError("KIS 보유 종목 정보 오류")
+            holdings[sym] = qty
+        raw = data.get("output2") or {}
+        totals = raw[0] if isinstance(raw, list) else raw
         for key in ("frcr_dncl_amt_2", "ovrs_ord_psbl_amt", "frcr_ord_psbl_amt1"):
-            val = float(out2.get(key, 0.0) or 0.0)
-            if val > 0.0:
-                cash_usd = val
-                break
+            if totals.get(key) not in (None, ""):
+                return _usd(totals[key]), holdings
+        return self.fetch_buying_power("TQQQ", "NASD", 50.0), holdings
 
-        if cash_usd <= 0.0:
-            try:
-                ps_resp = requests.get(
-                    f"{VTS_BASE_URL}/uapi/overseas-stock/v1/trading/inquire-psamount",
-                    headers=self._headers("VTTS3007R"),
-                    params={
-                        "CANO": self.cano,
-                        "ACNT_PRDT_CD": self.acnt_prdt_cd,
-                        "OVRS_EXCG_CD": "NASD",
-                        "OVRS_ORD_UNPR": "50.00",
-                        "ITEM_CD": "TQQQ",
-                    },
-                    timeout=self.timeout,
-                )
-                ps_json = ps_resp.json() if ps_resp.ok else {}
-                ps_out = ps_json.get("output") or {}
-                print(f"[KIS_VTS] VTTS3007R rt_cd={ps_json.get('rt_cd')} msg={ps_json.get('msg1')} out={ps_out}")
-                for key in ("ovrs_ord_psbl_amt", "ord_psbl_frcr_amt", "frcr_ord_psbl_amt1", "max_ord_psbl_amt"):
-                    val = float(ps_out.get(key, 0.0) or 0.0)
-                    if val > 0.0:
-                        cash_usd = val
-                        break
-            except Exception as exc:
-                print(f"[KIS_VTS] VTTS3007R error: {exc}")
+    def fetch_buying_power(self, ticker: str, excd: str, limit_price: float) -> float:
+        """Use USD buying power, including a real zero. Never substitute projected proceeds."""
+        resp = requests.get(
+            f"{VTS_BASE_URL}/uapi/overseas-stock/v1/trading/inquire-psamount",
+            headers=self._headers("VTTS3007R"),
+            params={
+                "CANO": self.cano, "ACNT_PRDT_CD": self.acnt_prdt_cd, "OVRS_EXCG_CD": excd,
+                "OVRS_ORD_UNPR": f"{limit_price:.2f}", "ITEM_CD": ticker,
+            },
+            timeout=self.timeout,
+        )
+        resp.raise_for_status()
+        data = resp.json()
+        if str(data.get("rt_cd")) != "0":
+            raise RuntimeError("KIS 주문 가능 금액 조회 실패")
+        out = data["output"]
+        for key in ("ovrs_ord_psbl_amt", "ord_psbl_frcr_amt", "frcr_ord_psbl_amt1"):
+            if out.get(key) not in (None, ""):
+                return _usd(out[key])
+        raise ValueError("KIS 주문 가능 금액 미확인")
 
-        if cash_usd <= 0.0:
-            try:
-                pb_resp = requests.get(
-                    f"{VTS_BASE_URL}/uapi/overseas-stock/v1/trading/inquire-present-balance",
-                    headers=self._headers("VTRP6504R"),
-                    params={
-                        "CANO": self.cano,
-                        "ACNT_PRDT_CD": self.acnt_prdt_cd,
-                        "WCRC_FRCR_DVSN_CD": "02",
-                        "NATN_CD": "840",
-                        "TR_MKET_CD": "00",
-                        "INQR_DVSN_CD": "00",
-                    },
-                    timeout=self.timeout,
-                )
-                pb_json = pb_resp.json() if pb_resp.ok else {}
-                pb_out2 = pb_json.get("output2") or []
-                pb_out3 = pb_json.get("output3") or {}
-                print(f"[KIS_VTS] VTRP6504R rt_cd={pb_json.get('rt_cd')} msg={pb_json.get('msg1')} out2={pb_out2[:1] if isinstance(pb_out2, list) else pb_out2} out3={pb_out3}")
-                row2 = pb_out2[0] if isinstance(pb_out2, list) and pb_out2 else (pb_out2 if isinstance(pb_out2, dict) else {})
-                for key in ("frcr_dncl_amt_2", "frcr_use_psbl_amt"):
-                    val = float(row2.get(key, 0.0) or 0.0)
-                    if val > 0.0:
-                        cash_usd = val
-                        break
-                if cash_usd <= 0.0 and isinstance(pb_out3, dict):
-                    val = float(pb_out3.get("frcr_use_psbl_amt", 0.0) or 0.0)
-                    if val > 0.0:
-                        cash_usd = val
-            except Exception as exc:
-                print(f"[KIS_VTS] VTRP6504R error: {exc}")
-
-        return cash_usd, holdings
+    def fetch_us_orders(self, start: str, end: str) -> list[dict]:
+        """VTTS3035R requires all symbols/sides and a blank order number in VTS."""
+        params = {
+            "CANO": self.cano, "ACNT_PRDT_CD": self.acnt_prdt_cd,
+            "PDNO": "", "OVRS_EXCG_CD": "", "SLL_BUY_DVSN": "00", "CCLD_NCCS_DVSN": "00",
+            "ORD_STRT_DT": start.replace("-", ""), "ORD_END_DT": end.replace("-", ""),
+            "SORT_SQN": "DS", "ORD_DT": "", "ORD_GNO_BRNO": "", "ODNO": "",
+            "CTX_AREA_FK200": "", "CTX_AREA_NK200": "",
+        }
+        rows = []
+        for page in range(10):
+            headers = self._headers("VTTS3035R")
+            if page:
+                headers["tr_cont"] = "N"
+            resp = requests.get(
+                f"{VTS_BASE_URL}/uapi/overseas-stock/v1/trading/inquire-ccnl",
+                headers=headers, params=dict(params), timeout=self.timeout,
+            )
+            resp.raise_for_status()
+            data = resp.json()
+            if str(data.get("rt_cd")) != "0" or not isinstance(data.get("output"), list):
+                raise RuntimeError("KIS 주문·체결 조회 실패")
+            rows.extend(data["output"])
+            if resp.headers.get("tr_cont") not in ("M", "F"):
+                return rows
+            params["CTX_AREA_FK200"] = data["ctx_area_fk200"]
+            params["CTX_AREA_NK200"] = data["ctx_area_nk200"]
+        raise RuntimeError("KIS 주문·체결 내역 미완료")
 
     def place_us_order(self, ticker: str, excd: str, side: str, qty: int, limit_price: float) -> Dict[str, Any]:
         """모의계좌 미국주식 지정가 매수(VTTT1002U) / 매도(VTTT1001U) 주문."""
@@ -246,6 +238,7 @@ class KISVTSClient:
             headers=self._headers(tr_id, hashkey=hk),
             json=body,
             timeout=self.timeout,
+            allow_redirects=False,
         )
         if not resp.ok:
             # KIS는 업무 거절도 HTTP 500 + rt_cd 본문으로 돌려줄 수 있다. 판정이 없을 때만 통신 오류로 본다.
@@ -378,26 +371,113 @@ def build_rebalance_plan(
                 )
             )
 
-    # SELL 우선 실행 후 BUY 실행 (예수금 확보)
+    # VTS 매도 접수 후 매수는 체결과 잔고가 확인되는 다음 실행까지 보류한다.
     ordered = sells + buys
     return ordered[: policy.max_daily_orders]
 
 
-def _load_ledger(path: Path, initial_capital: float) -> Dict[str, Any]:
-    if path.exists():
-        try:
-            with open(path, "r", encoding="utf-8") as f:
-                data = json.load(f)
-            if isinstance(data, dict):
-                return data
-        except Exception:
-            pass
-    return {
-        "cash_usd": float(initial_capital),
-        "holdings": {},
-        "executed_keys": [],
-        "history": [],
-    }
+_OPEN = {"PENDING_KIS_VTS", "UNKNOWN_KIS_VTS", "SUBMITTED_KIS_VTS", "PARTIALLY_FILLED_KIS_VTS"}
+
+
+def _usd(value: Any) -> float:
+    amount = float(value)
+    if not math.isfinite(amount) or amount < 0:
+        raise ValueError("KIS 금액 오류")
+    return amount
+
+
+def _quantity(value: Any) -> int:
+    qty = float(value)
+    if not qty.is_integer() or qty < 0:
+        raise ValueError("KIS 수량 오류")
+    return int(qty)
+
+
+def _load_ledger(path: Path, initial_capital: float) -> dict:
+    data = read_ledger(path)
+    if data is None:
+        if path == DEFAULT_LEDGER_PATH:
+            raise FileNotFoundError("기존 KIS 원장이 없습니다. 주문 전에 원장을 복원하세요.")
+        return {"cash_usd": initial_capital, "holdings": {}, "executed_keys": [], "history": []}
+    keys = data.get("executed_keys")
+    if not isinstance(keys, list) or not all(isinstance(k, str) and k.count(":") in (2, 3) for k in keys):
+        raise ValueError("KIS 중복 주문 방지 기록 손상")
+    for entry in data["history"]:
+        if entry["status"] not in _OPEN:
+            continue
+        if "session_date" not in entry and entry["status"] == "SUBMITTED_KIS_VTS":
+            # Before order reconciliation, submitted quantity was labelled as executed.
+            sent_at = datetime.fromisoformat(entry["timestamp"])
+            entry["session_date"] = sent_at.astimezone(TZ_NEW_YORK).date().isoformat()
+            entry["qty"] = entry["submitted_qty"] = entry["executed_qty"]
+            entry["executed_qty"] = 0
+        if (entry.get("side") not in ("BUY", "SELL") or entry["asset_key"] not in KIS_EXCHANGE_MAP
+                or entry.get("ticker") != entry["asset_key"]
+                or _quantity(entry["qty"]) <= _quantity(entry["executed_qty"])
+                or _usd(entry["limit_price"]) == 0):
+            raise ValueError("KIS 미확인 주문 기록 손상")
+        date.fromisoformat(entry["session_date"])
+    return data
+
+
+def _order_ref(number: Any) -> str:
+    """Keep raw broker order numbers out of the dashboard."""
+    digits = str(number or "").strip().lstrip("0")
+    return hashlib.sha256(digits.encode()).hexdigest() if digits.isdigit() else ""
+
+
+def _reconcile(entry: dict, rows: list[dict]) -> None:
+    """Replace cumulative fills, never add them. Cash and positions come from the balance API."""
+    matches = []
+    for row in rows:
+        if (row.get("ord_dt") != entry["session_date"].replace("-", "")
+                or row.get("pdno") != entry["ticker"]
+                or row.get("sll_buy_dvsn_cd") != ("02" if entry["side"] == "BUY" else "01")):
+            continue
+        ref = _order_ref(row.get("odno"))
+        if not ref or (entry.get("order_ref") and ref != entry["order_ref"]):
+            continue
+        if (_quantity(row["ft_ord_qty"]) == entry["qty"]
+                and _usd(row["ft_ord_unpr3"]) == entry["limit_price"]):
+            matches.append(row)
+    if len(matches) != 1:
+        return  # No reliable match, including after a lost response. Keep the hold.
+    row = matches[0]
+    filled = _quantity(row["ft_ccld_qty"])
+    remaining = _quantity(row["nccs_qty"])
+    if filled < entry["executed_qty"] or filled + remaining > entry["qty"]:
+        raise ValueError("KIS 누적 체결량 불일치")
+    status = str(row.get("prcs_stat_name") or "").strip()
+    if filled == entry["qty"]:
+        state = "FILLED_KIS_VTS"
+    elif remaining == 0 and status in {"취소", "취소완료", "취소확인", "전량취소", "만료"}:
+        state = "CANCELLED_KIS_VTS"
+    elif remaining == 0 and not filled and status in {"거부", "거절", "주문거부"}:
+        state = "REJECTED_KIS_VTS"
+    else:
+        state = "PARTIALLY_FILLED_KIS_VTS" if filled else "SUBMITTED_KIS_VTS"
+    entry.update(status=state, order_ref=_order_ref(row["odno"]), submitted_qty=entry["qty"],
+                 executed_qty=filled)
+    if filled and row.get("ft_ccld_unpr3"):
+        entry["fill_price"] = _usd(row["ft_ccld_unpr3"])
+
+
+def _submit(client: KISVTSClient, entry: dict) -> str:
+    """Acknowledge the request without simulating a fill or publishing the raw response."""
+    response = client.place_us_order(
+        ticker=entry["ticker"], excd=entry["excd"], side=entry["side"],
+        qty=entry["qty"], limit_price=entry["limit_price"],
+    )
+    verdict = str(response.get("rt_cd"))
+    if verdict == "1":
+        entry.update(status="REJECTED_KIS_VTS", submitted_qty=0)
+    elif verdict == "0":
+        output = response.get("output") or {}
+        entry.update(status="SUBMITTED_KIS_VTS", submitted_qty=entry["qty"],
+                     order_ref=_order_ref(output.get("ODNO") or output.get("odno")))
+    else:
+        raise RuntimeError("KIS 주문 접수 여부 미확인")
+    return response.get("msg1", "")
 
 
 def execute_paper_plan(
@@ -406,118 +486,126 @@ def execute_paper_plan(
     policy: Optional[KISExecutionPolicy] = None,
     client: Optional[KISVTSClient] = None,
     now_utc: Optional[datetime] = None,
+    checkpoint: Optional[Callable[[], None]] = None,
 ) -> Dict[str, Any]:
-    """스냅샷 기반 KIS VTS(미국) + SHADOW_PAPER(영국) 모의주문 실행 및 원장 기록."""
+    """Hold the ledger lock through the pre-submit checkpoint and the broker response."""
     pol = policy or KISExecutionPolicy()
-    with open(snapshot_path, "r", encoding="utf-8") as f:
-        snapshot = json.load(f)
+    if pol.dry_run:
+        client = None
+    else:
+        if client is None:
+            client = KISVTSClient(os.getenv("KIS_APP_KEY", ""), os.getenv("KIS_APP_SECRET", ""),
+                                  os.getenv("KIS_ACCOUNT_NO", ""))
+        if not client.is_configured:
+            raise RuntimeError("KIS 모의계좌 설정 누락")
+    with ledger_lock(ledger_path):
+        snapshot = json.loads(snapshot_path.read_text(encoding="utf-8"))
+        return _execute(snapshot, ledger_path, pol, client, now_utc or datetime.now(timezone.utc), checkpoint)
 
-    market_date = str((snapshot.get("meta") or {}).get("market_date", ""))
+
+def _execute(snapshot, ledger_path, pol, client, now, checkpoint):
+    market_date = date.fromisoformat(snapshot["meta"]["market_date"]).isoformat()
+    session = now.astimezone(TZ_NEW_YORK).date().isoformat()
     ledger = _load_ledger(ledger_path, pol.initial_capital_usd)
-    holdings: Dict[str, int] = {k: int(v) for k, v in (ledger.get("holdings") or {}).items()}
-    cash_usd = float(ledger.get("cash_usd", pol.initial_capital_usd))
-    executed_keys = set(ledger.get("executed_keys") or [])
+    history = ledger["history"]
+    keys = set(ledger["executed_keys"])
+    active = [h for h in history if h["status"] in _OPEN]
+    for h in active:
+        keys.add(f"VTS:{h['market_date']}:{h['asset_key']}:{h['side']}")
+    live = client is not None
+    if active and not live:
+        raise RuntimeError("KIS 미확인 주문이 있어 같은 원장에서 DRY_RUN을 실행할 수 없습니다.")
+    if live:
+        if active:
+            rows = client.fetch_us_orders(min(h["session_date"] for h in active), session)
+            for entry in active:
+                _reconcile(entry, rows)
+        cash, by_ticker = client.fetch_us_balance()
+        cash = _usd(cash)
+        holdings = {key: _quantity(by_ticker.get(key, 0)) for key in KIS_EXCHANGE_MAP}
+        if cash == 0 and not by_ticker:
+            raise RuntimeError("KIS 모의계좌 잔고가 0달러이고 보유 주식도 없습니다.")
+    else:
+        cash, holdings = ledger["cash_usd"], ledger["holdings"]
 
-    if not pol.dry_run and client is None:
-        client = KISVTSClient(
-            app_key=os.getenv("KIS_APP_KEY", ""),
-            app_secret=os.getenv("KIS_APP_SECRET", ""),
-            account_no=os.getenv("KIS_ACCOUNT_NO", ""),
+    results = []
+    mode_tag = "VTS" if live else "DRY"
+
+    def save():
+        # Open orders survive history rotation. Only the broker can release their reservations.
+        reserved = sum((h["qty"] - h["executed_qty"]) * h["limit_price"] for h in history
+                       if h["status"] in _OPEN and h["side"] == "BUY")
+        ledger.update(
+            cash_usd=round(cash, 2), holdings=holdings, reserved_cash_usd=round(reserved, 2),
+            executed_keys=sorted(keys, key=lambda key: (key.split(":")[-3], key))[-500:],
+            history=[h for h in history[:-300] if h["status"] in _OPEN] + history[-300:],
+            last_updated=datetime.now(timezone.utc).isoformat(), mode="KIS_VTS_LIVE" if live else "DRY_RUN",
         )
+        write_ledger(ledger_path, ledger)
 
-    use_live_vts = (not pol.dry_run) and (client is not None) and client.is_configured
-    if use_live_vts and client is not None:
-        vts_cash, vts_holdings_by_ticker = client.fetch_us_balance()
-        if vts_cash <= 0.0 and not vts_holdings_by_ticker:
-            raise RuntimeError(
-                "KIS 모의계좌 잔고가 0달러이고 보유 주식도 없어 매매할 수 없습니다. "
-                "한국투자증권 모의투자 계좌의 달러 예수금과 API 계좌번호를 확인하세요."
-            )
-        cash_usd = vts_cash
-        for k, a in (snapshot.get("assets") or {}).items():
-            if KIS_EXCHANGE_MAP.get(k, {}).get("vts_supported"):
-                tkr = a["live_signal"]["ticker"]
-                holdings[k] = int(vts_holdings_by_ticker.get(tkr, 0))
-
-    us_market_open = is_market_open("XNYS", now_utc or datetime.now(timezone.utc))
-
-    mode_tag = "VTS" if use_live_vts else "DRY"
-    plan = build_rebalance_plan(snapshot, holdings, cash_usd, pol)
-    results: List[Dict[str, Any]] = []
-
-    for order in plan:
-        idem_key = f"{mode_tag}:{market_date}:{order.asset_key}:{order.side}"
-        if idem_key in executed_keys:
-            results.append({**order.to_dict(), "status": "SKIPPED_DUPLICATE"})
-            continue
-        if use_live_vts and not us_market_open:
-            results.append({**order.to_dict(), "status": "SKIPPED_MARKET_CLOSED"})
-            continue
-
-        if order.side == "SELL":
-            qty_exec = min(order.qty, holdings.get(order.asset_key, 0))
-        else:
-            qty_exec = min(order.qty, int(math.floor(cash_usd / max(1e-9, order.limit_price))))
-            if qty_exec <= 0:
-                results.append({**order.to_dict(), "status": "SKIPPED_INSUFFICIENT_CASH"})
+    pending = [h for h in active if h["status"] in _OPEN]
+    if pending:
+        results = [{**h, "status": "SKIPPED_PENDING_ORDER"} for h in pending]
+    else:
+        available = cash
+        sale_pending = False
+        us_open = is_market_open("XNYS", now)
+        for order in build_rebalance_plan(snapshot, holdings, cash, pol):
+            key = f"{mode_tag}:{market_date}:{order.asset_key}:{order.side}"
+            if key in keys or key.split(":", 1)[1] in keys:
+                results.append({**order.to_dict(), "status": "SKIPPED_DUPLICATE"})
+                continue
+            if live and (not us_open or session <= market_date):
+                results.append({**order.to_dict(), "status": "SKIPPED_MARKET_CLOSED" if not us_open else "SKIPPED_SAME_DAY"})
+                continue
+            qty = order.qty
+            if order.side == "BUY":
+                if sale_pending:
+                    results.append({**order.to_dict(), "status": "SKIPPED_PENDING_SELL"})
+                    continue
+                if live:
+                    power = client.fetch_buying_power(order.ticker, order.excd, order.limit_price)
+                    available = min(available, _usd(power))
+                qty = min(qty, math.floor(available / order.limit_price))
+                if qty <= 0:
+                    results.append({**order.to_dict(), "status": "SKIPPED_INSUFFICIENT_CASH"})
+                    continue
+            entry = {
+                **order.to_dict(), "qty": qty, "est_value_usd": round(qty * order.limit_price, 2),
+                "market_date": market_date, "session_date": session, "executed_qty": 0,
+                "timestamp": now.isoformat(), "status": "PENDING_KIS_VTS",
+            }
+            history.append(entry)
+            keys.add(key)
+            if not live:
+                entry.update(status="SIMULATED_DRY_RUN", executed_qty=qty)
+                delta = qty if order.side == "BUY" else -qty
+                holdings[order.asset_key] = holdings.get(order.asset_key, 0) + delta
+                cash -= delta * order.limit_price
+                available = cash
+                results.append(entry)
                 continue
 
-        status = "SIMULATED_DRY_RUN"
-        broker_resp: Dict[str, Any] = {}
-        if order.channel == "KIS_VTS" and use_live_vts and client is not None:
-            broker_resp = client.place_us_order(
-                ticker=order.ticker,
-                excd=order.excd,
-                side=order.side,
-                qty=qty_exec,
-                limit_price=order.limit_price,
-            )
-            accepted = str(broker_resp.get("rt_cd")) == "0"
-            status = "SUBMITTED_KIS_VTS" if accepted else "REJECTED_KIS_VTS"
-        elif order.channel == "SHADOW_PAPER":
-            status = "FILLED_SHADOW_PAPER"
-
-        if status == "REJECTED_KIS_VTS":
-            qty_exec = 0  # 잔고도 처리 완료 표시도 그대로 두어 다음 실행에서 다시 주문한다
-        else:
-            executed_keys.add(idem_key)
-            # 가상 잔고 업데이트 (SELL 먼저이므로 cash_usd가 먼저 증가)
-            if order.side == "SELL":
-                holdings[order.asset_key] = holdings.get(order.asset_key, 0) - qty_exec
-                if holdings[order.asset_key] <= 0:
-                    holdings.pop(order.asset_key, None)
-                cash_usd += qty_exec * order.limit_price
+            save()
+            if checkpoint is not None:
+                checkpoint()  # No successful durable checkpoint, no POST.
+            try:
+                message = _submit(client, entry)
+            except Exception:
+                entry["status"] = "UNKNOWN_KIS_VTS"
+                save()
+                raise
+            if entry["status"] == "REJECTED_KIS_VTS":
+                keys.remove(key)
+            elif order.side == "BUY":
+                available -= qty * order.limit_price
             else:
-                holdings[order.asset_key] = holdings.get(order.asset_key, 0) + qty_exec
-                cash_usd -= qty_exec * order.limit_price
-
-        entry = {
-            **order.to_dict(),
-            "executed_qty": qty_exec,
-            "market_date": market_date,
-            "status": status,
-            "timestamp": datetime.now(timezone.utc).isoformat(),
-            "broker_msg": broker_resp.get("msg1", ""),
-        }
-        results.append(entry)
-        ledger.setdefault("history", []).append(entry)
-
-    ledger["cash_usd"] = round(cash_usd, 2)
-    ledger["holdings"] = holdings
-    ledger["executed_keys"] = sorted(executed_keys)[-500:]
-    ledger["history"] = ledger.get("history", [])[-300:]
-    ledger["last_updated"] = datetime.now(timezone.utc).isoformat()
-    ledger["mode"] = "KIS_VTS_LIVE" if use_live_vts else "DRY_RUN"
-
-    ledger_path.parent.mkdir(parents=True, exist_ok=True)
-    with open(ledger_path, "w", encoding="utf-8") as f:
-        json.dump(ledger, f, ensure_ascii=False, indent=2)
-
+                sale_pending = True
+            save()
+            results.append({**entry, "broker_msg": message})
+    save()
     return {
-        "market_date": market_date,
-        "mode": ledger["mode"],
-        "portfolio_mode": pol.portfolio_mode,
-        "cash_usd": ledger["cash_usd"],
-        "holdings": holdings,
-        "orders": results,
+        "market_date": market_date, "mode": ledger["mode"], "portfolio_mode": pol.portfolio_mode,
+        "cash_usd": ledger["cash_usd"], "reserved_cash_usd": ledger["reserved_cash_usd"],
+        "holdings": holdings, "orders": results,
     }

@@ -9,3 +9,6 @@ dist/
 build/
 data/cache/
 .DS_Store
+
+# Process locks for atomically replaced broker ledgers
+data/.*_paper_ledger.json.lock

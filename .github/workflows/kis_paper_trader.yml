@@ -24,11 +24,15 @@ concurrency:
 
 jobs:
   kis-paper-trade:
+    # A manually selected branch must not trade from a different copy of the book.
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
 
       - name: Set up Python 3.12
         uses: actions/setup-python@v5
@@ -52,17 +56,17 @@ jobs:
           KIS_APP_KEY: ${{ secrets.KIS_APP_KEY }}
           KIS_APP_SECRET: ${{ secrets.KIS_APP_SECRET }}
           KIS_ACCOUNT_NO: ${{ secrets.KIS_ACCOUNT_NO }}
-        run: python scripts/run_kis_paper.py
-
-      - name: Commit updated KIS paper ledger
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          python scripts/run_kis_paper.py --checkpoint-git
+
+      - name: Commit updated KIS paper ledger
+        run: |
           git add data/kis_paper_ledger.json
           if git diff --cached --quiet; then
             echo "No KIS ledger changes."
           else
             git commit -m "chore(kis): update KIS paper-trading ledger ($(date -u +%Y-%m-%d))"
-            git pull --rebase --autostash origin HEAD
-            git push
+            git push origin HEAD
           fi
