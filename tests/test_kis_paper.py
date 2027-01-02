@@ -135,6 +135,12 @@ class _FakeVTS:
     def fetch_us_balance(self):
         return self.balance
 
+    def fetch_buying_power(self, ticker, excd, limit_price):
+        return self.balance[0]
+
+    def fetch_us_orders(self, start, end):
+        return []
+
     def place_us_order(self, **order):
         self.sent.append(order)
         return {"rt_cd": "0", "msg1": "ok"}
@@ -217,7 +223,8 @@ def test_buy_is_never_sent_beyond_the_cash_left_by_a_rejected_sell(tmp_path: Pat
     sell, buy = res["orders"]
     assert sell["status"] == "REJECTED_KIS_VTS" and res["holdings"]["SOXL"] == 1000
     sent_buy = [o for o in client.sent if o["side"] == "BUY"][0]
-    assert sent_buy["qty"] == buy["executed_qty"]
+    assert sent_buy["qty"] == buy["submitted_qty"]
+    assert buy["executed_qty"] == 0
     assert sent_buy["qty"] * sent_buy["limit_price"] <= 1000.0
 
 
@@ -249,3 +256,254 @@ def test_http_error_with_a_kis_verdict_is_a_rejection(monkeypatch, body, raises)
             client.place_us_order(**order)
     else:
         assert client.place_us_order(**order)["rt_cd"] == "1"
+
+
+def test_accepted_without_a_fill_does_not_create_shares_or_consume_cash(tmp_path):
+    client = _FakeVTS(100_000, {})
+    result = _run_live(tmp_path, client, OPEN)
+    buy = result["orders"][0]
+    assert buy["executed_qty"] == 0
+    assert buy["submitted_qty"] == client.sent[0]["qty"] > 0
+    assert result["cash_usd"] == 100_000 and result["holdings"]["TQQQ"] == 0
+    assert result["reserved_cash_usd"] == pytest.approx(buy["submitted_qty"] * buy["limit_price"])
+    _run_live(tmp_path, client, OPEN)
+    assert len(client.sent) == 1
+
+
+def test_unfilled_sale_cannot_fund_a_buy(tmp_path):
+    client = _FakeVTS(1000, {"SOXL": 1000})
+    result = _run_live(tmp_path, client, OPEN)
+    assert result["cash_usd"] == 1000 and result["holdings"]["SOXL"] == 1000
+    assert [order["side"] for order in client.sent] == ["SELL"]
+    assert result["orders"][1]["status"] == "SKIPPED_PENDING_SELL"
+
+
+@pytest.mark.parametrize("invalid", ["{", "null", "{}", '{"history":[],"cash_usd":1000,"holdings":{}}'])
+def test_unreadable_ledger_blocks_orders_and_keeps_original(tmp_path, invalid):
+    path = tmp_path / "ledger.json"
+    path.write_text(invalid)
+    client = _FakeVTS(100_000, {})
+    with pytest.raises(ValueError):
+        _run_live(tmp_path, client, OPEN)
+    assert not client.sent and path.read_text() == invalid
+
+
+class _LostReply(_FakeVTS):
+    def place_us_order(self, **order):
+        super().place_us_order(**order)
+        if len(self.sent) == 1:
+            raise TimeoutError("accepted, reply lost")
+        return {"rt_cd": "0"}
+
+
+def test_timeout_blocks_retry_even_after_restart_and_empty_order_query(tmp_path):
+    first = _LostReply(100_000, {})
+    with pytest.raises(TimeoutError):
+        _run_live(tmp_path, first, OPEN)
+    restarted = _FakeVTS(100_000, {})
+    _run_live(tmp_path, restarted, OPEN)
+    assert not restarted.sent
+    assert len(first.sent) == 1
+    row = json.loads((tmp_path / "ledger.json").read_text())["history"][0]
+    assert row["status"] == "UNKNOWN_KIS_VTS" and row["executed_qty"] == 0
+
+
+def _broker_row(qty, filled, remaining, status, number="0000123456"):
+    return {
+        "ord_dt": "20261228", "odno": number, "pdno": "TQQQ", "sll_buy_dvsn_cd": "02",
+        "ft_ord_qty": str(qty), "ft_ord_unpr3": "50.0800", "ft_ccld_qty": str(filled),
+        "ft_ccld_unpr3": "49.99", "nccs_qty": str(remaining), "prcs_stat_name": status,
+    }
+
+
+def test_partial_fill_is_cumulative_cancel_releases_only_unfilled_reserve(tmp_path, monkeypatch):
+    client = _FakeVTS(100_000, {})
+    monkeypatch.setattr(client, "fetch_buying_power", lambda *args: 5008.0)
+    _run_live(tmp_path, client, OPEN)
+    assert client.sent[0]["qty"] == 100
+    client.balance = (98_000.4, {"TQQQ": 40})
+    rows = [_broker_row(100, 40, 60, "부분체결")]
+    monkeypatch.setattr(client, "fetch_us_orders", lambda *args: rows)
+    ledger = tmp_path / "ledger.json"
+    for _ in range(2):
+        result = _run_live(tmp_path, client, OPEN)
+        order, = json.loads(ledger.read_text())["history"]
+        assert order["status"] == "PARTIALLY_FILLED_KIS_VTS"
+        assert order["executed_qty"] == 40 and order["fill_price"] == 49.99
+        assert result["holdings"]["TQQQ"] == 40 and result["cash_usd"] == 98_000.4
+        assert result["reserved_cash_usd"] == 3004.8
+    rows[:] = [_broker_row(100, 40, 0, "취소완료")]
+    result = _run_live(tmp_path, client, OPEN)
+    order, = json.loads(ledger.read_text())["history"]
+    assert order["status"] == "CANCELLED_KIS_VTS" and order["executed_qty"] == 40
+    assert result["reserved_cash_usd"] == 0 and result["holdings"]["TQQQ"] == 40
+    assert len(client.sent) == 1
+
+
+def test_lost_reply_unique_fill_is_recovered_without_a_second_order(tmp_path, monkeypatch):
+    client = _LostReply(100_000, {})
+    with pytest.raises(TimeoutError):
+        _run_live(tmp_path, client, OPEN)
+    qty = client.sent[0]["qty"]
+    rows = [_broker_row(qty, qty, 0, "체결")]
+    monkeypatch.setattr(client, "fetch_us_orders", lambda *args: rows)
+    client.balance = (25_045.0, {"TQQQ": qty})
+    result = _run_live(tmp_path, client, OPEN)
+    order, = json.loads((tmp_path / "ledger.json").read_text())["history"]
+    assert order["status"] == "FILLED_KIS_VTS" and order["executed_qty"] == qty
+    assert result["reserved_cash_usd"] == 0 and len(client.sent) == 1
+
+
+def test_unmatched_ambiguous_or_regressing_reports_cannot_release_a_hold(tmp_path, monkeypatch):
+    client = _FakeVTS(100_000, {})
+    _run_live(tmp_path, client, OPEN)
+    qty = client.sent[0]["qty"]
+    rows = [_broker_row(qty, qty, 0, "체결"), _broker_row(qty, qty, 0, "체결", "99")]
+    monkeypatch.setattr(client, "fetch_us_orders", lambda *args: rows)
+    assert _run_live(tmp_path, client, OPEN)["orders"][0]["status"] == "SKIPPED_PENDING_ORDER"
+    rows[:] = [_broker_row(qty, 10, qty-10, "부분체결")]
+    _run_live(tmp_path, client, OPEN)
+    rows[:] = [_broker_row(qty, qty, 0, "체결", "999999")]
+    assert _run_live(tmp_path, client, OPEN)["reserved_cash_usd"] == round((qty-10)*50.08, 2)
+    rows[:] = [_broker_row(qty, 5, qty-5, "부분체결")]
+    with pytest.raises(ValueError):
+        _run_live(tmp_path, client, OPEN)
+    assert len(client.sent) == 1
+
+
+def test_zero_buying_power_beats_positive_deposit(tmp_path, monkeypatch):
+    client = _FakeVTS(100_000, {})
+    monkeypatch.setattr(client, "fetch_buying_power", lambda *args: 0.0)
+    assert _run_live(tmp_path, client, OPEN)["orders"][0]["status"] == "SKIPPED_INSUFFICIENT_CASH"
+    assert not client.sent
+
+
+def test_buy_reservations_cap_multiple_buys(tmp_path, monkeypatch):
+    snap = _mock_snapshot()
+    snap["portfolios"]["us_core"]["latest_allocation_pct"]["SOXL"] = 75
+    path = tmp_path / "snapshot.json"
+    path.write_text(json.dumps(snap))
+    client = _FakeVTS(100_000, {})
+    result = execute_paper_plan(path, tmp_path / "ledger.json", KISExecutionPolicy(dry_run=False), client, OPEN)
+    assert len(client.sent) == 2
+    assert sum(o["qty"] * o["limit_price"] for o in client.sent) <= 100_000
+    assert result["cash_usd"] == 100_000 and result["reserved_cash_usd"] <= 100_000
+
+
+def test_ambiguous_response_does_not_count_as_a_rejection(tmp_path, monkeypatch):
+    client = _FakeVTS(100_000, {})
+    monkeypatch.setattr(client, "place_us_order", lambda **kwargs: {"msg1": "no verdict"})
+    with pytest.raises(RuntimeError, match="미확인"):
+        _run_live(tmp_path, client, OPEN)
+    client = _FakeVTS(100_000, {})
+    _run_live(tmp_path, client, OPEN)
+    assert not client.sent
+
+
+def test_order_history_api_pages_and_vts_filters(monkeypatch):
+    from types import SimpleNamespace
+
+    client = KISVTSClient("key", "secret", "1234567801")
+    client._token = "dummy"
+    requests_seen = []
+
+    def get(url, headers, params, **kw):
+        assert url.endswith("/inquire-ccnl")
+        requests_seen.append((headers, params))
+        page = len(requests_seen)
+        return SimpleNamespace(
+            raise_for_status=lambda: None, headers={"tr_cont": "M" if page == 1 else "D"},
+            json=lambda: {"rt_cd": "0", "output": [{"page": page}], "ctx_area_fk200": "F", "ctx_area_nk200": "N"},
+        )
+
+    monkeypatch.setattr(requests, "get", get)
+    assert client.fetch_us_orders("2026-12-28", "2026-12-29") == [{"page": 1}, {"page": 2}]
+    headers, params = requests_seen[0]
+    assert headers["tr_id"] == "VTTS3035R"
+    assert params["ORD_STRT_DT"] == "20261228" and params["ORD_END_DT"] == "20261229"
+    assert params["PDNO"] == params["OVRS_EXCG_CD"] == params["ODNO"] == ""
+    assert params["CCLD_NCCS_DVSN"] == params["SLL_BUY_DVSN"] == "00"
+    assert requests_seen[1][0]["tr_cont"] == "N" and requests_seen[1][1]["CTX_AREA_NK200"] == "N"
+
+
+def test_stale_or_corrupt_balance_cannot_be_interpreted_as_zero_positions(monkeypatch):
+    from types import SimpleNamespace
+
+    client = KISVTSClient("key", "secret", "1234567801")
+    client._token = "dummy"
+    response = SimpleNamespace(raise_for_status=lambda: None, headers={}, json=lambda: {"rt_cd": "1"})
+    monkeypatch.setattr(requests, "get", lambda *args, **kw: response)
+    with pytest.raises(RuntimeError):
+        client.fetch_us_balance()
+    response.json = lambda: {"rt_cd": "0", "output1": [], "output2": {"frcr_dncl_amt_2": "1000"}}
+    response.headers["tr_cont"] = "F"
+    with pytest.raises(RuntimeError):
+        client.fetch_us_balance()
+    response.headers.clear()
+    assert client.fetch_us_balance() == (1000.0, {})
+    response.json = lambda: {"rt_cd": "0", "output": {"ovrs_ord_psbl_amt": "0", "ord_psbl_frcr_amt": "2000"}}
+    assert client.fetch_buying_power("SOXL", "AMEX", 50) == 0
+
+
+def test_sale_releases_a_buy_only_after_broker_fill_and_cash_refresh(tmp_path, monkeypatch):
+    client = _FakeVTS(1000, {"SOXL": 1000})
+    _run_live(tmp_path, client, OPEN)
+    row = {**_broker_row(1000, 1000, 0, "체결"), "sll_buy_dvsn_cd": "01",
+           "pdno": "SOXL", "ft_ord_unpr3": "39.94", "ft_ccld_unpr3": "39.95"}
+    monkeypatch.setattr(client, "fetch_us_orders", lambda *args: [row])
+    client.balance = (40_950, {})
+    result = _run_live(tmp_path, client, OPEN)
+    assert [order["side"] for order in client.sent] == ["SELL", "BUY"]
+    assert result["holdings"]["SOXL"] == 0 and result["cash_usd"] == 40_950
+    assert 1000 < result["reserved_cash_usd"] <= 40_950
+
+
+def test_broker_order_number_is_matched_without_exposing_response(tmp_path, monkeypatch):
+    client = _FakeVTS(100_000, {})
+    monkeypatch.setattr(client, "place_us_order", lambda **kwargs: {
+        "rt_cd": "0", "output": {"ODNO": "0000123456"}, "msg1": "private message",
+    })
+    buy = _run_live(tmp_path, client, OPEN)["orders"][0]
+    path = tmp_path / "ledger.json"
+    assert "0000123456" not in path.read_text() and "private message" not in path.read_text()
+    rows = [_broker_row(buy["qty"], buy["qty"], 0, "체결", "777")]
+    monkeypatch.setattr(client, "fetch_us_orders", lambda *args: rows)
+    _run_live(tmp_path, client, OPEN)
+    assert json.loads(path.read_text())["history"][0]["executed_qty"] == 0
+    rows.append(_broker_row(buy["qty"], buy["qty"], 0, "체결", "123456"))
+    client.balance = (25_045.0, {"TQQQ": buy["qty"]})
+    _run_live(tmp_path, client, OPEN)
+    assert json.loads(path.read_text())["history"][0]["executed_qty"] == buy["qty"]
+
+
+def test_old_submission_is_not_a_fill_and_blocks_new_day_until_resolved(tmp_path):
+    path = tmp_path / "ledger.json"
+    path.write_text(json.dumps({
+        "holdings": {"TQQQ": 100}, "cash_usd": 95000,
+        "history": [{"market_date": "2026-12-23", "status": "SUBMITTED_KIS_VTS",
+                     "ticker": "TQQQ", "asset_key": "TQQQ", "limit_price": 50.08,
+                     "timestamp": "2026-12-24T15:00:00+00:00", "side": "BUY",
+                     "qty": 200, "executed_qty": 100}],
+        "executed_keys": ["VTS:2026-12-23:TQQQ:BUY"],
+    }))
+    client = _FakeVTS(100_000, {})
+    res = _run_live(tmp_path, client, OPEN)
+    assert not client.sent and res["reserved_cash_usd"] == 5008.0
+    row, = json.loads(path.read_text())["history"]
+    assert row["executed_qty"] == 0 and row["submitted_qty"] == 100
+    assert row["session_date"] == "2026-12-24"
+
+
+def test_snapshot_cannot_trigger_same_day_vts_order(tmp_path):
+    client = _FakeVTS(100_000, {})
+    res = _run_live(tmp_path, client, datetime(2026, 12, 24, 15, 0, tzinfo=timezone.utc))
+    assert not client.sent and res["orders"][0]["status"] == "SKIPPED_SAME_DAY"
+
+
+def test_dry_run_cannot_change_a_pending_live_order(tmp_path):
+    _run_live(tmp_path, _FakeVTS(100_000, {}), OPEN)
+    path = tmp_path / "ledger.json"
+    before = path.read_bytes()
+    with pytest.raises(RuntimeError, match="DRY_RUN"):
+        execute_paper_plan(tmp_path / "snap.json", path, now_utc=OPEN)
+    assert path.read_bytes() == before

@@ -53,8 +53,6 @@ jobs:
 
       - name: Run 5-Asset US+UK IBKR Paper Rebalance
         env:
-          IBKR_GATEWAY_URL: ${{ secrets.IBKR_GATEWAY_URL }}
-          IBKR_ACCOUNT_ID: ${{ secrets.IBKR_ACCOUNT_ID }}
           IBKR_DRY_RUN: ${{ vars.IBKR_DRY_RUN || 'true' }}
         run: |
           MKT="${{ github.event.inputs.market || 'AUTO' }}"

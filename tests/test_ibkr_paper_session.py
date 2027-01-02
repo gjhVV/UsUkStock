@@ -107,3 +107,23 @@ def test_signal_never_fills_at_the_open_of_its_own_day(tmp_path):
 def test_gap_up_open_is_still_bought_like_the_backtest(tmp_path):
     fill = _run(tmp_path, {"TQQQ": 55.0}, {"TQQQ": 50.0})["history"][0]
     assert fill["side"] == "BUY" and fill["overnight_gap_bps"] == pytest.approx(1000.0)
+
+
+def test_requested_ibkr_gateway_mode_cannot_fabricate_submissions(tmp_path, monkeypatch):
+    monkeypatch.setenv("IBKR_DRY_RUN", "false")
+    monkeypatch.setenv("IBKR_GATEWAY_URL", "https://mock.invalid")
+    monkeypatch.setenv("IBKR_ACCOUNT_ID", "test")
+    _run(tmp_path, {}, {"TQQQ": 50.0})
+    ledger = tmp_path / "ledger.json"
+    before = ledger.read_bytes()
+    with pytest.raises(RuntimeError, match="DRY_RUN"):
+        execute_ibkr_paper_session(tmp_path / "snap.json", {"TQQQ": 50.0}, "2026-12-31", ledger_path=ledger)
+    assert ledger.read_bytes() == before
+
+
+def test_damaged_ibkr_ledger_cannot_reset_portfolio(tmp_path):
+    ledger = tmp_path / "ledger.json"
+    ledger.write_text('{"history":')
+    with pytest.raises(ValueError):
+        _run(tmp_path, {"TQQQ": 50.0}, {"TQQQ": 50.0})
+    assert ledger.read_text() == '{"history":'

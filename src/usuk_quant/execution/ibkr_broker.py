@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from usuk_quant.config import DATA_DIR, TARGET_ASSETS
+from usuk_quant.execution.paper_ledger import ledger_lock, read_ledger, write_ledger
 
 IBKR_LEDGER_PATH = DATA_DIR / "ibkr_paper_ledger.json"
 
@@ -63,13 +64,11 @@ class IBKROrderPlan:
 
 
 def load_ibkr_ledger(path: Path = IBKR_LEDGER_PATH, initial_cash_usd: float = 100_000.0) -> Dict[str, Any]:
-    if path.exists():
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-            if isinstance(data, dict):
-                return data
-        except Exception:
-            pass
+    data = read_ledger(path)
+    if data is not None:
+        return data
+    if path == IBKR_LEDGER_PATH:
+        raise FileNotFoundError("기존 IBKR 원장이 없습니다. 모의체결 전에 원장을 복원하세요.")
     return {
         "broker": "IBKR",
         "mode": "DRY_RUN",
@@ -88,8 +87,7 @@ def load_ibkr_ledger(path: Path = IBKR_LEDGER_PATH, initial_cash_usd: float = 10
 
 
 def save_ibkr_ledger(ledger: Dict[str, Any], path: Path = IBKR_LEDGER_PATH) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(ledger, ensure_ascii=False, indent=2), encoding="utf-8")
+    write_ledger(path, ledger)
 
 
 def build_ibkr_rebalance_plan(
@@ -256,21 +254,23 @@ def execute_ibkr_paper_session(
     market_filter: str = "ALL",
     dry_run: Optional[bool] = None,
 ) -> Dict[str, Any]:
-    """Execute idempotent 5-asset US+UK IBKR rebalance (safe DRY_RUN default when gateway unset).
+    """Simulate a 5-asset US+UK rebalance. This session has no IBKR order transport.
 
     Fills at `open_prices` of `session_date`, which must be later than the signal's `market_date`.
     An asset without an open price is left for a later run.
     """
+    if dry_run is False or (dry_run is None and os.getenv("IBKR_DRY_RUN", "true").strip().lower() == "false"):
+        raise RuntimeError("IBKR 세션은 시가 모의체결 전용입니다. IBKR_DRY_RUN=true로 실행하세요.")
+    with ledger_lock(ledger_path):
+        return _simulate_session(snapshot_path, open_prices, session_date, ledger_path, market_filter)
+
+
+def _simulate_session(snapshot_path, open_prices, session_date, ledger_path, market_filter):
     snapshot = json.loads(snapshot_path.read_text(encoding="utf-8"))
     market_date = str((snapshot.get("meta") or {}).get("market_date", ""))
     ledger = load_ibkr_ledger(ledger_path)
 
-    gw_url = os.environ.get("IBKR_GATEWAY_URL", "").strip()
-    acct_id = os.environ.get("IBKR_ACCOUNT_ID", "").strip()
-    env_dry = os.environ.get("IBKR_DRY_RUN", "true").strip().lower() != "false"
-    is_dry = True if (dry_run is True or env_dry or not gw_url or not acct_id) else False
-
-    # Idempotency: prevent duplicate rebalance on same (market_date, market_filter)
+    # Idempotency: prevent duplicate rebalance on same (market_date, asset_key)
     already_keys = {
         (h.get("market_date"), h.get("asset_key"))
         for h in ledger.get("history") or []
@@ -327,13 +327,13 @@ def execute_ibkr_paper_session(
             "fill_price": fill_px,
             "est_value_usd": round(qty * fill_px, 2),
             "realized_slippage_bps": slip_bps,
-            "status": "DRY_RUN_FILLED" if is_dry else "IBKR_SUBMITTED",
+            "status": "DRY_RUN_FILLED",
             "timestamp_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         }
         ledger.setdefault("history", []).append(rec)
         executed.append(rec)
 
-    ledger["mode"] = "DRY_RUN" if is_dry else "IBKR_PAPER_LIVE"
+    ledger["mode"] = "DRY_RUN"
     ledger["cash_usd"] = round(cash, 2)
     ledger["holdings"] = holdings
     ledger["last_updated"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
