@@ -131,6 +131,21 @@ def _in_sample_excess_returns(
     return np.array(excess)
 
 
+def _selection_pbo(excess: np.ndarray) -> float:
+    """CSCV probability that the best in-sample pick lands below the OOS median.
+
+    Overfitting by selection needs at least two *distinct* candidate return series.
+    A degenerate grid (a single candidate, or all candidates identical) offers no
+    real choice and cannot be assessed, so it fails the promotion gate
+    conservatively with 1.0 rather than letting purgedcv return a misleading value.
+    """
+    from purgedcv import probability_of_backtest_overfitting
+
+    if len(np.unique(excess, axis=0)) < 2:
+        return 1.0
+    return float(probability_of_backtest_overfitting(excess, n_splits=12).pbo)
+
+
 def _search_in_sample(
     feat_is: pd.DataFrame,
     asset: AssetSpec,
@@ -140,11 +155,9 @@ def _search_in_sample(
     warmup: int,
 ) -> Tuple[StrategyGenome, float]:
     """Best in-sample Sharpe, and the probability that such a pick lands below the median out of sample (CSCV)."""
-    from purgedcv import probability_of_backtest_overfitting
-
     excess = _in_sample_excess_returns(feat_is, asset, genomes, ml_probs_is, meta_probs_is, warmup)
     sharpe = excess.mean(axis=1) / np.maximum(excess.std(axis=1, ddof=1), 1e-12)
-    pbo = float(probability_of_backtest_overfitting(excess, n_splits=12).pbo)
+    pbo = _selection_pbo(excess)
     return genomes[int(np.argmax(sharpe))], pbo
 
 
