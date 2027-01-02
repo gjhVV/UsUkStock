@@ -63,7 +63,7 @@ def _grade_forward(
         c0 = float(px.iloc[pos])
         o1 = float(px_open.iloc[pos + 1])
         c1 = float(px.iloc[pos + 1])
-        if c0 <= 0.0 or o1 <= 0.0 or c1 <= 0.0:
+        if not all(np.isfinite(px_value) and px_value > 0.0 for px_value in (c0, o1, c1)):
             prev_w = w
             continue
 
@@ -84,23 +84,29 @@ def _live_tqqq_benchmarks(
     bil_rets: pd.Series,
     cost_rate: float,
     champion_eq: float,
-    graded_days: int,
-) -> Dict[str, Any]:
+    graded_dates: List[str],
+) -> Dict[str, Any] | None:
     """Grade TQQQ-above-SMA200 and QQQ hold on exactly the champion's signal dates."""
     q = raw_data["QQQ"]["close"].sort_index()
     above = q > q.rolling(200, min_periods=40).mean()
     above.index = above.index.strftime("%Y-%m-%d")
 
-    def cum_pct(weights: Dict[str, float], ticker: str) -> float:
+    def cum_pct(weights: Dict[str, float], ticker: str) -> float | None:
         rows = _grade_forward(weights, raw_data[ticker], bil_rets, cost_rate)
+        if [r[0] for r in rows] != graded_dates:
+            return None
         return round((float(np.prod([1.0 + r[2] for r in rows])) - 1.0) * 100.0, 2)
 
+    sma200_pct = cum_pct({d: float(above.get(d, False)) for d in dates}, "TQQQ")
+    qqq_pct = cum_pct({d: 1.0 for d in dates}, "QQQ")
+    if sma200_pct is None or qqq_pct is None:
+        return None
     return {
         "since": dates[0],
-        "graded_days": graded_days,
+        "graded_days": len(graded_dates),
         "champion_pct": round((champion_eq - 1.0) * 100.0, 2),
-        "sma200_pct": cum_pct({d: float(above.get(d, False)) for d in dates}, "TQQQ"),
-        "qqq_pct": cum_pct({d: 1.0 for d in dates}, "QQQ"),
+        "sma200_pct": sma200_pct,
+        "qqq_pct": qqq_pct,
     }
 
 
@@ -181,7 +187,9 @@ def evaluate_forward_live_track_record(
             daily_bh_returns.setdefault(next_dt_s, []).append(a_ret)
 
         if ak == "TQQQ" and graded > 0 and "QQQ" in raw_data:
-            tqqq_benchmarks = _live_tqqq_benchmarks(sorted_dates, raw_data, bil_rets, cost_rate, eq, graded)
+            tqqq_benchmarks = _live_tqqq_benchmarks(
+                sorted_dates, raw_data, bil_rets, cost_rate, eq, [row[0] for row in graded_rows]
+            )
 
         strat_pct = (eq - 1.0) * 100.0
         bh_pct = (bh_eq - 1.0) * 100.0
@@ -219,7 +227,7 @@ def evaluate_forward_live_track_record(
 
     unique_days_recorded = len(all_signal_dates)
     graded_days_count = len(graded_dates)
-    progress_pct = round(min(100.0, (unique_days_recorded / OFFICIAL_LIVE_DAYS_GOAL) * 100.0), 1)
+    progress_pct = round(min(100.0, (graded_days_count / OFFICIAL_LIVE_DAYS_GOAL) * 100.0), 1)
     first_date = min(all_signal_dates) if all_signal_dates else None
     last_date = max(all_signal_dates) if all_signal_dates else None
 
@@ -239,7 +247,7 @@ def evaluate_forward_live_track_record(
 
     live_stage = (
         "OFFICIAL_VERIFIED"
-        if unique_days_recorded >= OFFICIAL_LIVE_DAYS_GOAL
+        if graded_days_count >= OFFICIAL_LIVE_DAYS_GOAL
         else ("ACCUMULATING" if unique_days_recorded > 0 else "INITIALIZING")
     )
 

@@ -55,7 +55,7 @@ def _run(monkeypatch, tmp_path, last_days):
     def past_guard(*a, **k):
         raise InterruptedError("guard passed")
 
-    monkeypatch.setattr(pipeline, "build_all_extended_datasets", past_guard)
+    monkeypatch.setattr(pipeline, "load_champions", past_guard)
     pipeline.run_full_pipeline(evolve=False, output_path=out, champions_path=tmp_path / "c.json")
 
 

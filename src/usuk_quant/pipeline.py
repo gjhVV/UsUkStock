@@ -4,12 +4,16 @@ from __future__ import annotations
 
 import json
 import math
+from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
+from shutil import copyfile
+from tempfile import TemporaryDirectory
 from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 import pandas as pd
+from joblib import Parallel, cpu_count, delayed, parallel_config
 
 from usuk_quant.config import ASSET_BY_KEY, DATA_DIR, EVOLUTION_POLICY, TARGET_ASSETS, AssetSpec
 from usuk_quant.data.fetcher import fetch_all_market_data
@@ -17,7 +21,7 @@ from usuk_quant.data.synthetic import build_all_extended_datasets
 from usuk_quant.engine.backtester import BacktestResult, compute_trigger_quality_audit, run_backtest
 from usuk_quant.engine.committee import build_committee_brief
 from usuk_quant.engine.benchmarks import run_tqqq_benchmarks
-from usuk_quant.engine.genome import StrategyGenome, default_genome_for_leverage
+from usuk_quant.engine.genome import StrategyGenome
 from usuk_quant.engine.inverse_lane import run_separate_inverse_lane
 from usuk_quant.engine.portfolio import build_multi_asset_portfolio
 from usuk_quant.evolution.genetic_evolver import (
@@ -27,8 +31,13 @@ from usuk_quant.evolution.genetic_evolver import (
     load_champions,
     update_champion_registry,
 )
-from usuk_quant.evolution.ledger import record_daily_signals, record_evolution_run
-from usuk_quant.evolution.live_tracker import evaluate_forward_live_track_record
+from usuk_quant.evolution.ledger import (
+    EVOLUTION_HISTORY_PATH,
+    SIGNAL_LEDGER_PATH,
+    record_daily_signals,
+    record_evolution_run,
+)
+from usuk_quant.evolution.live_tracker import STANCE_LEDGER_PATH, evaluate_forward_live_track_record
 from usuk_quant.evolution.ml_predictor import (
     MetaLabelReport,
     WalkForwardMLReport,
@@ -212,22 +221,59 @@ def _reject_stale_data(raw_data: Dict[str, pd.DataFrame], snapshot_path: Path) -
         raise RuntimeError("Fetched data is older than the published snapshot: " + "; ".join(stale))
 
 
+def _fit_models(
+    features: Dict[str, pd.DataFrame], assets: Tuple[AssetSpec, ...]
+) -> Tuple[Dict[str, WalkForwardMLReport], Dict[str, MetaLabelReport]]:
+    """Fit independent models concurrently, keeping walk-forward folds chronological."""
+    workers = min(4, cpu_count(), len(assets))
+    with parallel_config(backend="loky", n_jobs=workers, inner_max_num_threads=1):
+        reports = Parallel()(
+            delayed(model)(features[asset.key], leverage=asset.leverage)
+            for model in (run_purged_walk_forward_ml, run_purged_walk_forward_meta_ml)
+            for asset in assets
+        )
+    keys = [asset.key for asset in assets]
+    primary = dict(zip(keys, reports[:len(keys)], strict=True))
+    meta = dict(zip(keys, reports[len(keys):], strict=True))
+    return primary, meta
+
+
+@contextmanager
+def _staged_file(path: Path, *, copy_existing: bool = True):
+    """Publish one complete file on successful exit, on the destination filesystem."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=path.parent) as directory:
+        staged = Path(directory) / path.name
+        if copy_existing and path.exists():
+            copyfile(path, staged)
+        yield staged
+        staged.replace(path)
+
+
 def run_full_pipeline(
     evolve: bool = True,
     force_refresh: bool = False,
     output_path: Path = DASHBOARD_SNAPSHOT_PATH,
-    champions_path: Path = CHAMPIONS_PATH,
+    champions_path: Optional[Path] = None,
 ) -> Dict[str, Any]:
     """Execute full US+UK data fetch, feature engineering, Walk-Forward AI, evolution, and snapshot build."""
     raw_data = fetch_all_market_data(force_refresh=force_refresh)
     _reject_stale_data(raw_data, output_path)
+    if champions_path is None:
+        champions_path = output_path.with_name(CHAMPIONS_PATH.name)
+    registry = load_champions(champions_path)
+    if not evolve:
+        missing = [a.key for a in TARGET_ASSETS if not registry.get(a.key, {}).get("genome")]
+        if missing:
+            raise ValueError(f"Missing frozen champions for daily mode: {', '.join(missing)}")
+
     extended_map, calib_map = build_all_extended_datasets(raw_data, TARGET_ASSETS)
     macro_df = compute_macro_indicators(raw_data)
-
-    registry = load_champions(champions_path)
-    features_by_key: Dict[str, pd.DataFrame] = {}
-    ml_by_key: Dict[str, WalkForwardMLReport] = {}
-    meta_by_key: Dict[str, MetaLabelReport] = {}
+    features_by_key = {
+        a.key: build_asset_feature_frame(a, extended_map[a.key], raw_data, macro_df=macro_df)
+        for a in TARGET_ASSETS
+    }
+    ml_by_key, meta_by_key = _fit_models(features_by_key, TARGET_ASSETS)
     drift_by_key: Dict[str, Dict[str, Any]] = {}
     outcomes_by_key: Dict[str, EvolutionOutcome] = {}
     extended_results: Dict[str, BacktestResult] = {}
@@ -237,17 +283,10 @@ def run_full_pipeline(
     today_signals: List[Dict[str, Any]] = []
 
     for asset in TARGET_ASSETS:
-        ext_df = extended_map[asset.key]
-        feat = build_asset_feature_frame(asset, ext_df, raw_data, macro_df=macro_df)
-        features_by_key[asset.key] = feat
-
-        # 1. Purged Walk-Forward Calibrated 3-Model ML Ensemble (24 features) + Meta-Labeler
-        ml_report = run_purged_walk_forward_ml(feat, leverage=asset.leverage)
-        ml_by_key[asset.key] = ml_report
+        feat = features_by_key[asset.key]
+        ml_report = ml_by_key[asset.key]
+        meta_report = meta_by_key[asset.key]
         ml_probs = ml_report.probs if ml_report.model_status == "ACTIVE" else None
-
-        meta_report = run_purged_walk_forward_meta_ml(feat, leverage=asset.leverage)
-        meta_by_key[asset.key] = meta_report
         meta_probs = meta_report.probs if meta_report.model_status == "ACTIVE" else None
 
         drift_info = detect_regime_drift(feat, oos_brier=ml_report.oos_brier)
@@ -258,7 +297,7 @@ def run_full_pipeline(
         incumbent = StrategyGenome.from_dict(inc_entry["genome"]) if (inc_entry and "genome" in inc_entry) else None
 
         # 3. Run the fixed-grid search and promotion gate or reuse incumbent Champion
-        if evolve or incumbent is None:
+        if evolve:
             outcome = evolve_asset_strategy(
                 feat=feat,
                 asset=asset,
@@ -347,11 +386,6 @@ def run_full_pipeline(
             "evolution": outcome.to_dict(),
         }
 
-    # Update persistent Champion registry & audit logs
-    updated_reg = update_champion_registry(outcomes_by_key, path=champions_path)
-    for key in assets_payload:
-        assets_payload[key]["evolution"]["champion_version"] = int((updated_reg.get(key) or {}).get("version", 1))
-
     # Build Cross-Market Multi-Asset Portfolios
     us_assets = [a for a in TARGET_ASSETS if a.market == "US"]
     uk_assets = [a for a in TARGET_ASSETS if a.market == "UK"]
@@ -435,9 +469,6 @@ def run_full_pipeline(
         },
     }
 
-    ledger_rows = record_daily_signals(today_signals)
-    forward_live = evaluate_forward_live_track_record(raw_data)
-
     # Yardsticks for the TQQQ champion on its own full and OOS windows
     tqqq_full = extended_results["TQQQ"]
     tqqq_cost = ASSET_BY_KEY["TQQQ"].one_way_cost_bps / 10000.0
@@ -469,9 +500,8 @@ def run_full_pipeline(
             float(np.mean([v.champion_oos_metrics["mdd_pct"] for v in outcomes_by_key.values()])), 2
         ),
     }
-    evo_history = record_evolution_run(evo_summary)
 
-    # MarketClock Mutex & UCB1 Research Lab telemetry
+    # Market clock and research archive
     clock_status = get_market_clock_status()
     research_rows = load_research_memory()
     research_lab = {
@@ -514,18 +544,31 @@ def run_full_pipeline(
         "portfolios": portfolios,
         "inverse_lane": inverse_lane,
         "ops_report": ops_report,
-        "forward_live": forward_live,
         "benchmarks": benchmarks,
         "research_lab": research_lab,
-        "evolution_history": evo_history[-30:][::-1],
-        "signal_ledger_tail": ledger_rows[-50:][::-1],
     }
 
-    validate_snapshot_invariants(snapshot)
+    # Keep custom runs isolated. Validate all pending data before replacing any
+    # published files, with the dashboard last. Daily scoring freezes the registry.
+    with (
+        _staged_file(output_path, copy_existing=False) as dashboard,
+        _staged_file(output_path.with_name(SIGNAL_LEDGER_PATH.name)) as ledger,
+        _staged_file(output_path.with_name(EVOLUTION_HISTORY_PATH.name)) as history,
+        _staged_file(champions_path) if evolve else nullcontext() as champions,
+    ):
+        if champions is not None:
+            registry = update_champion_registry(outcomes_by_key, path=champions)
+        for key, payload in assets_payload.items():
+            payload["evolution"]["champion_version"] = int(registry[key].get("version", 1))
 
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    with open(output_path, "w", encoding="utf-8") as f:
-        json.dump(snapshot, f, ensure_ascii=False, separators=(",", ":"))
+        snapshot["signal_ledger_tail"] = record_daily_signals(today_signals, ledger)[-50:][::-1]
+        snapshot["forward_live"] = evaluate_forward_live_track_record(
+            raw_data, ledger, output_path.with_name(STANCE_LEDGER_PATH.name)
+        )
+        snapshot["evolution_history"] = record_evolution_run(evo_summary, history)[-30:][::-1]
+        validate_snapshot_invariants(snapshot)
+        with dashboard.open("w", encoding="utf-8") as f:
+            json.dump(snapshot, f, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
 
     return snapshot
 

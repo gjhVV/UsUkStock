@@ -1668,27 +1668,31 @@ function renderForwardLive() {
   const tbody = document.querySelector("#flive-asset-table tbody");
   if (!fl || !kpiWrap || !tbody) return;
 
+  // Older snapshots counted declarations before a T+1 close was available.
+  const graded = fl.graded_forward_days || 0;
+  const goal = fl.official_goal_days || 63;
+  const progress = Math.min(100, 100 * graded / goal);
   if (badge) {
-    const cls = fl.stage === "OFFICIAL_VERIFIED" ? "v-promoted" : "v-kept";
-    badge.className = `badge-pill ${cls}`;
-    badge.textContent = `${fl.stage} · ${fl.recorded_days || 0} / ${fl.official_goal_days || 63} 거래일 (${Number(fl.milestone_progress_pct || 0).toFixed(1)}%)`;
+    const stage = graded >= goal ? "검증 완료" : fl.recorded_days ? "채점 중" : "기록 대기";
+    badge.className = `badge-pill ${graded >= goal ? "v-promoted" : "v-kept"}`;
+    badge.textContent = `${stage} · ${graded} / ${goal} 거래일 (${progress.toFixed(1)}%)`;
   }
   const st = fl.stance_sync || {};
   kpiWrap.innerHTML = `
     <div class="kpi-box">
-      <span class="k-lbl">63거래일 공식 검증 진척도</span>
-      <span class="k-val">${fl.recorded_days || 0} / ${fl.official_goal_days || 63}일</span>
-      <span class="k-sub">최초 봉인 ${fl.first_signal_date || "—"} · 채점 ${fl.graded_forward_days || 0}일</span>
+      <span class="k-lbl">T+1 채점이 끝난 거래일</span>
+      <span class="k-val">${graded} / ${goal}일</span>
+      <span class="k-sub">최초 봉인 ${fl.first_signal_date || "—"} · 기록 ${fl.recorded_days || 0}일</span>
     </div>
     <div class="kpi-box">
       <span class="k-lbl">라이브 누적 수익률 vs B&amp;H</span>
-      <span class="k-val ${clsSign(fl.portfolio_cum_return_pct)}">${fmtPct(fl.portfolio_cum_return_pct, 2)}</span>
-      <span class="k-sub">B&amp;H ${fmtPct(fl.portfolio_bh_return_pct, 2)} · 알파 ${fmtPct(fl.portfolio_alpha_pct, 2)}p</span>
+      <span class="k-val ${clsSign(fl.portfolio_cum_return_pct)}">${graded ? fmtPct(fl.portfolio_cum_return_pct, 2) : "—"}</span>
+      <span class="k-sub">${graded ? `B&amp;H ${fmtPct(fl.portfolio_bh_return_pct, 2)} · 알파 ${fmtPct(fl.portfolio_alpha_pct, 2)}p` : "채점 대기"}</span>
     </div>
     <div class="kpi-box">
       <span class="k-lbl">라이브 방향 적중률 / MDD</span>
-      <span class="k-val">${Number(fl.overall_hit_rate_pct || 0).toFixed(1)}%</span>
-      <span class="k-sub">실전 MDD ${fmtPct(fl.portfolio_mdd_pct, 2, false)}</span>
+      <span class="k-val">${graded ? fmtPct(fl.overall_hit_rate_pct, 1, false) : "—"}</span>
+      <span class="k-sub">${graded ? `실전 MDD ${fmtPct(fl.portfolio_mdd_pct, 2, false)}` : "채점 대기"}</span>
     </div>
     <div class="kpi-box">
       <span class="k-lbl">Stance 외부 봉인 상태</span>
@@ -1700,14 +1704,15 @@ function renderForwardLive() {
   tbody.innerHTML = "";
   Object.entries(fl.per_asset || {}).forEach(([k, stAsset]) => {
     const tr = document.createElement("tr");
+    const scored = stAsset.graded_days > 0;
     tr.innerHTML = `
       <td class="mono"><strong>${stAsset.ticker || k}</strong></td>
       <td class="num">${stAsset.signal_days}일</td>
       <td class="num">${stAsset.graded_days}일</td>
-      <td class="num ${clsSign(stAsset.cum_return_pct)}"><strong>${fmtPct(stAsset.cum_return_pct, 2)}</strong></td>
-      <td class="num ${clsSign(stAsset.bh_return_pct)}">${fmtPct(stAsset.bh_return_pct, 2)}</td>
-      <td class="num ${clsSign(stAsset.alpha_pct)}"><strong>${fmtPct(stAsset.alpha_pct, 2)}p</strong></td>
-      <td class="num">${Number(stAsset.hit_rate_pct || 0).toFixed(1)}%</td>
+      <td class="num ${clsSign(stAsset.cum_return_pct)}"><strong>${scored ? fmtPct(stAsset.cum_return_pct, 2) : "—"}</strong></td>
+      <td class="num ${clsSign(stAsset.bh_return_pct)}">${scored ? fmtPct(stAsset.bh_return_pct, 2) : "—"}</td>
+      <td class="num ${clsSign(stAsset.alpha_pct)}"><strong>${scored ? fmtPct(stAsset.alpha_pct, 2) + "p" : "—"}</strong></td>
+      <td class="num">${scored ? fmtPct(stAsset.hit_rate_pct, 1, false) : "—"}</td>
       <td class="num">${Number(stAsset.avg_weight_pct || 0).toFixed(0)}%</td>
     `;
     tbody.appendChild(tr);

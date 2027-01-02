@@ -604,7 +604,10 @@ html, body {
 }
 
 @media (max-width: 980px) {
-  .chart-grid-main, .chart-grid-2 { grid-template-columns: 1fr; }
+  .macro-ribbon { position: static; }
+  .chart-grid-main, .chart-grid-2 { grid-template-columns: minmax(0, 1fr); }
+  #tab-audit .panel-header .badge-pill { white-space: normal; }
+  #tab-audit .audit-list { overflow-wrap: anywhere; }
   .signal-grid-2, .signal-grid-3 { grid-template-columns: 1fr; }
   .sc-metrics-mini { grid-template-columns: repeat(2, 1fr); }
 }
