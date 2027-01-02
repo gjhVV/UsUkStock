@@ -612,6 +612,16 @@ html, body {
   .sc-metrics-mini { grid-template-columns: repeat(2, 1fr); }
 }
 
+.dial-row-highlight {
+  background: rgba(245, 158, 11, 0.12);
+}
+
+.dial-note {
+  margin: 12px 2px 0;
+  line-height: 1.5;
+  color: #cbd5e1;
+}
+
 /* TradingAgents-style AI Investment Committee Brief */
 .sc-committee {
   margin-top: 8px;
