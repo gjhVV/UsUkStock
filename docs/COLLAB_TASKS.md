@@ -22,28 +22,32 @@
 
 | PR | 브랜치 | 담당 | 내용 | 상태 |
 |---|---|---|---|---|
-| **#10** | `claude/youthful-franklin-1rwk53` | Claude Code | KIS 거절 주문 수정, PBO 필드·스냅샷 경량화(2.4→0.97MB), DECISIONS #12·#13 | **머지 완료** (`main`) |
-| **#9** | `fix/antigravity-kis-schedule-and-research-ui` | Antigravity | KIS 예약 시각 조정, 연구실 아카이브 문구 교정, PBO 관문 UI | **머지 완료** (`main`) |
-| **#7** | `claude/youthful-franklin-1rwk53` | Claude Code | `exchange_calendars` 거래소 달력 + `purgedcv` PBO/200일선 승격 관문 | **머지 완료** (`main`) |
+| **#25** | `fix/codex-paper-order-recovery` | Codex (검수·머지: Antigravity) | 한투 중복 주문·미체결 매도대금 차단, 체결 대조·체크포인트, IBKR 모의전용 고정 (DECISIONS #18) | **머지 완료** (`main`) |
+| **#24** | `fix/codex-forward-checks` | Codex (검수·머지: Antigravity) | 최초 신호 동결, T+1 채점 완료일 기준 63일 검증, 원자적 발행, ML 병렬화, 모바일 UI (DECISIONS #19) | **머지 완료** (`main`) |
+| **#23** | `claude/youthful-franklin-1rwk53` | Claude Code | 단일·동일 후보 PBO 방어(`len<2 → 1.0`) | **리뷰 대기 (`OPEN`)** |
+| **#22** | `claude/youthful-franklin-1rwk53` | Claude Code | 통합 비중 방식 비교 진단(#17) · 레버리지 노출 상한 기각(`Rejected` #7) | **머지 완료** (`main`) |
+| **#21** | `claude/youthful-franklin-1rwk53` | Claude Code | IBKR 가상 장부 `T+1` 시가 체결 통일 (DECISIONS #16) | **머지 완료** (`main`) |
+| **#20** | `chore/antigravity-ibkr-early-cron` | Antigravity | IBKR Actions 지연 대비 이른 예약 슬롯(`02:15`·`05:15 UTC`) 추가 | **머지 완료** (`main`) |
+| **#19** | `claude/youthful-franklin-1rwk53` | Claude Code | IBKR 폐장·휴장일 체결 차단 (`is_market_open`) | **머지 완료** (`main`) |
+| **#17·#18** | `fix/antigravity-ml-live-window-and-bss` 등 | Antigravity | ML 실전 학습 창(`1500d`) 통일 + BSS 노출 (DECISIONS #15) | **머지 완료** (`main`) |
+| **#7–#16** | `claude/*`, `*-antigravity-*` | Claude Code × Antigravity | 거래소 달력·PBO 관문·27조합 고정 격자 전환·스냅샷 경량화·UI 정비 | **머지 완료** (`main`) |
 | **#1** | `feat/codex-uk-alpha` | Codex (레거시) | PR #2–#6 이전 분기 기반 변경 — 대체·충돌 상태 | **종료** (사용자 결정, 브랜치 보존) |
 
 ---
 
 ## 진행 예정 트랙
 
-### Track A — Claude Code 주도 (`src/usuk_quant/` 엔진·엄밀성)
-- [x] **KIS 주문 거절 버그 수정** (`execution/kis_paper.py`): 응답 `rt_cd`를 확인해 거절 주문이 `SUBMITTED_KIS_VTS`로 기록되거나 장부 잔고가 변경되지 않도록 수정
-- [x] **PBO 과최적화 확률 개선**: 유전 진화를 고정 격자 탐색으로 교체 (평균 PBO 67% → 18%, 한도 20% 유지) → 결과: DECISIONS #14
-- [x] **`SOXL` OOS 200일선 열위 및 영국 ETP 시가 품질 분석**: `SOXL` 열위 원인 규명, 야후 `QQQ5.L`·`SMH3.L` 거래량 0(시가=종가) 바 영향 검토 → 결과: DECISIONS #13
-- [x] **엔진·스냅샷 경량화 및 PBO 필드 추가**: 스냅샷 2.4MB → 0.97MB, PBO 필드 추가, 유전 진화 코드 제거로 GA 캐싱은 불필요해짐
-- [ ] **63거래일 실시간 포워드 원장 검증**: `signal_ledger.jsonl` 무백필 `t+1` 시가 체결 성과 누적 점검
+### Track A — 퀀트 엔진·실행 엄밀성 (`src/usuk_quant/`)
+- [x] **KIS 주문 거절·중복 전송·미체결 매도대금 차단 및 체결 대조 복구** (`kis_paper.py`, `paper_ledger.py`): PR #10 · PR #25 완료 (DECISIONS #18)
+- [x] **IBKR 가상 장부 폐장 차단 · `T+1` 시가 체결 · 모의전용 고정** (`ibkr_broker.py`, `run_ibkr_paper.py`): PR #19 · #21 · #25 완료 (DECISIONS #16, #18)
+- [x] **PBO 과최적화 확률 개선**: 유전 진화를 고정 격자 탐색으로 교체 (평균 PBO 67% → 18%, 한도 20% 유지) → DECISIONS #14
+- [x] **최초 신호 동결 · 채점 완료일 기준 63일 검증 · 원자적 발행 · ML 병렬화**: PR #24 완료 (DECISIONS #19)
+- [ ] **63거래일 실시간 포워드 원장 검증**: `signal_ledger.jsonl` 무백필 `T+1` 시가 채점 완료일 누적 점검
 
-### Track B — Antigravity 주도 (대시보드·스펙·운영)
-- [x] **KIS 예약 실행 시각 조정** (`.github/workflows/kis_paper_trader.yml`): `10:15`·`12:15`·`15:15`·`17:15 UTC` 4슬롯으로 지연 대응 및 `inputs.portfolio` 수정
-- [x] **연구실 탭 문구 교정 & PBO/200일선 관문 UI 표시** (`index.html`, `assets/app.js`): 과거 승격 이력 아카이브 표기 및 `search_pbo`/`max_pbo`/`beats_sma200` 렌더링 완료
-- [x] **대시보드 영국 ETP 2025+ 실시가 안내 반영** (DECISIONS #13): 종목 스튜디오(`QQQ5.L`·`SMH3.L`), 포트폴리오 탭, 감사 체크리스트에 2024년 이전 거래량 0 봉 주의 문구 표시
-- [x] **고정 격자 탐색 문구 반영** (DECISIONS #14): 진화 탭 세대 그래프 빈 상태 처리(구 아카이브 구분), 유전 진화·UCB1 문구를 27조합 고정 격자 탐색으로 전환, 감사 체크리스트에 200일선·PBO ≤ 20% 추가
-- [ ] **워크플로우·운영 모니터링**: 일간 신호 발행 및 KIS 모의투자 실행 시각 점검 (정시 체결 필요 시 외부 스케줄러 검토)
+### Track B — 대시보드·문서·운영 (`index.html`, `assets/`, `.github/workflows/`)
+- [x] **KIS 모의매매 워크플로우 중단(사용자 결정)**: `kis_paper_trader.yml` GitHub 비활성화 유지 (별도 승인 전 재활성화·실주문 금지)
+- [x] **IBKR 이른 예약 슬롯 추가 & 대시보드 UI/모바일 정비**: PR #9 · #12 · #14 · #15 · #20 · #24 완료
+- [ ] **워크플로우·운영 모니터링**: 일간 신호 발행(`daily_evolve.yml`) 및 IBKR 5종목 가상 장부(`ibkr_paper_trader.yml`) 정상 동작 점검
 
 ---
 

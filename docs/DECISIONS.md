@@ -110,6 +110,21 @@
 - **배경 사례는 전형적이지 않음**: 같은 지수의 종목이 빠졌는데 노출이 늘어난 77일 이후 20일 수익은 `71%`에서 현재 방식이 더 나았음(구간이 겹쳐 독립 표본은 아님).
 - **주의**: OOS 수치만 보고 후보를 채택하지 말 것. 영국 종목의 상장 전 구간은 합성 데이터임.
 
+### 18. 한투 VTS 주문 전 체크포인트·체결 대조 복구 및 IBKR 시가 모의전용 고정 (PR #25, 2027-01-02)
+- **배경**: 주문 응답 유실 시 중복 전송, 원장 손상 시 빈 계좌 초기화, 미체결 매도대금 선사용, 부분 체결 중복 집계, 그리고 실제 주문 전송이 없는 IBKR 경로의 `IBKR_SUBMITTED` 오표시 위험이 확인됨.
+- **결정**:
+  1. 원장 잠금(`ledger_lock`)과 임시 파일 `fsync` 교체(`write_ledger`)를 도입하고, 손상·누락된 기본 원장에서는 신규 주문을 즉시 중단([`paper_ledger.py`](../src/usuk_quant/execution/paper_ledger.py)).
+  2. 한투 VTS는 전송 직전 `PENDING_KIS_VTS` 의도를 먼저 커밋·푸시(`--checkpoint-git`)하고, 다음 실행에서 `VTTS3035R` 주문·체결 내역과 대조해 누적 체결량 교체·미체결 매수금 예약(`reserved_cash_usd`)·미확인 시 신규 주문 차단을 수행([`kis_paper.py`](../src/usuk_quant/execution/kis_paper.py), [`PAPER_ORDER_RECOVERY.md`](PAPER_ORDER_RECOVERY.md)).
+  3. IBKR 세션은 시가 모의체결 전용으로 고정(`IBKR_DRY_RUN=false` 요청 시 즉시 오류)하고 항상 `DRY_RUN_FILLED`만 기록([`ibkr_broker.py`](../src/usuk_quant/execution/ibkr_broker.py)).
+- **운영 주의**: 한투 `kis_paper_trader.yml`은 사용자 결정으로 GitHub에서 비활성화 상태 유지(별도 승인 전까지 주문 전송·재활성화 금지).
+
+### 19. `T+1` 포워드 최초 신호 동결·채점 완료일 63일 기준 및 ML 병렬화 (PR #24, 2027-01-02)
+- **배경**: 같은 날 재실행 시 `signal_ledger.jsonl` 최초 신호가 덮어씌워질 수 있었고, 63거래일 검증 진척도가 실제 채점 완료일이 아닌 선언일 기준으로 계산되었으며, 스냅샷 검증 실패 전 원장이 먼저 덮이는 구조였음.
+- **결정**:
+  1. `record_daily_signals`를 최초 선언 보존(`setdefault`)으로 변경하고 손상된 JSONL 행 무시 제거([`ledger.py`](../src/usuk_quant/evolution/ledger.py)).
+  2. 63거래일 진척도·`OFFICIAL_VERIFIED` 판정을 실제 `T+1` 채점이 끝난 `graded_days_count` 기준으로 통일하고, 대시보드 채점 전 표기를 `—`·`채점 대기`로 개선([`live_tracker.py`](../src/usuk_quant/evolution/live_tracker.py), [`app.js`](../assets/app.js)).
+  3. `_staged_file`로 스냅샷 불변식 검증 통과 후에만 원장·스냅샷을 원자 교체하고, `evolve=False` 모드에서 `champions.json`을 완전 동결하며, 독립 ML 10개 모델을 `joblib`(`loky`, `inner_max_num_threads=1`)로 병렬 학습해 일간 계산 시간을 단축(34.4s → 21.9s, 전략·비중 완전 동일)([`pipeline.py`](../src/usuk_quant/pipeline.py)).
+
 ---
 
 ## Hypothesis Registry (가설 사전등록 · 실증 판정 원장)
