@@ -428,17 +428,19 @@ def _order_ref(number: Any) -> str:
 
 def _reconcile(entry: dict, rows: list[dict]) -> None:
     """Replace cumulative fills, never add them. Cash and positions come from the balance API."""
+    expected_dt = entry["session_date"].replace("-", "")
+    expected_side = "02" if entry["side"] == "BUY" else "01"
     matches = []
     for row in rows:
-        if (row.get("ord_dt") != entry["session_date"].replace("-", "")
-                or row.get("pdno") != entry["ticker"]
-                or row.get("sll_buy_dvsn_cd") != ("02" if entry["side"] == "BUY" else "01")):
+        if (str(row.get("ord_dt") or "").strip() != expected_dt
+                or str(row.get("pdno") or "").strip().upper() != entry["ticker"]
+                or str(row.get("sll_buy_dvsn_cd") or "").strip() != expected_side):
             continue
         ref = _order_ref(row.get("odno"))
         if not ref or (entry.get("order_ref") and ref != entry["order_ref"]):
             continue
         if (_quantity(row["ft_ord_qty"]) == entry["qty"]
-                and _usd(row["ft_ord_unpr3"]) == entry["limit_price"]):
+                and math.isclose(_usd(row["ft_ord_unpr3"]), entry["limit_price"], abs_tol=1e-4)):
             matches.append(row)
     if len(matches) != 1:
         return  # No reliable match, including after a lost response. Keep the hold.
@@ -460,6 +462,39 @@ def _reconcile(entry: dict, rows: list[dict]) -> None:
                  executed_qty=filled)
     if filled and row.get("ft_ccld_unpr3"):
         entry["fill_price"] = _usd(row["ft_ccld_unpr3"])
+
+
+def check_vts_readonly(
+    client: Optional[KISVTSClient] = None,
+    lookback_days: int = 7,
+    now_utc: Optional[datetime] = None,
+) -> Dict[str, Any]:
+    """Verify KIS VTS balance & order-history schema without placing orders or touching any ledger."""
+    from datetime import timedelta
+
+    if client is None:
+        client = KISVTSClient(
+            os.getenv("KIS_APP_KEY", ""),
+            os.getenv("KIS_APP_SECRET", ""),
+            os.getenv("KIS_ACCOUNT_NO", ""),
+        )
+    if not client.is_configured:
+        raise RuntimeError("KIS 모의계좌 설정 누락")
+    now = now_utc or datetime.now(timezone.utc)
+    end_d = now.astimezone(TZ_NEW_YORK).date()
+    start_d = end_d - timedelta(days=max(1, int(lookback_days)))
+    cash, by_ticker = client.fetch_us_balance()
+    rows = client.fetch_us_orders(start_d.isoformat(), end_d.isoformat())
+    statuses = sorted({str(r.get("prcs_stat_name") or "").strip() for r in rows if r.get("prcs_stat_name")})
+    return {
+        "mode": "READONLY_CHECK",
+        "start_date": start_d.isoformat(),
+        "end_date": end_d.isoformat(),
+        "cash_usd": round(_usd(cash), 2),
+        "holdings": {k: _quantity(by_ticker.get(k, 0)) for k in KIS_EXCHANGE_MAP},
+        "order_rows_checked": len(rows),
+        "observed_statuses": statuses,
+    }
 
 
 def _submit(client: KISVTSClient, entry: dict) -> str:

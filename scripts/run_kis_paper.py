@@ -14,7 +14,7 @@ SRC = ROOT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-from usuk_quant.execution.kis_paper import KISExecutionPolicy, execute_paper_plan
+from usuk_quant.execution.kis_paper import KISExecutionPolicy, check_vts_readonly, execute_paper_plan
 
 
 def checkpoint_order() -> None:
@@ -31,7 +31,15 @@ def main() -> None:
     parser.add_argument("--capital", type=float, default=float(os.getenv("KIS_INITIAL_CAPITAL", "100000")))
     parser.add_argument("--live-vts", action="store_true", help="Send orders to KIS VTS API when credentials exist")
     parser.add_argument("--checkpoint-git", action="store_true", help="Push VTS intents before transmission in Actions")
+    parser.add_argument("--check-only", action="store_true", help="Read-only KIS VTS balance & order-history schema check (no orders, no ledger writes)")
     args = parser.parse_args()
+
+    if args.check_only:
+        info = check_vts_readonly()
+        print(f"=== KIS VTS Read-Only Check ({info['start_date']} ~ {info['end_date']}) ===")
+        print(f"Cash USD: ${info['cash_usd']:,.2f} | Holdings: {info['holdings']}")
+        print(f"Orders Checked: {info['order_rows_checked']} | Statuses: {info['observed_statuses']}")
+        return
 
     env_dry = os.getenv("KIS_DRY_RUN", "true").strip().lower() not in ("0", "false", "no", "off")
     dry_run = False if args.live_vts else env_dry

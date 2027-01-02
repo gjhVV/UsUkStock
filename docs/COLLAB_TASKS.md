@@ -24,7 +24,7 @@
 |---|---|---|---|---|
 | **#25** | `fix/codex-paper-order-recovery` | Codex (검수·머지: Antigravity) | 한투 중복 주문·미체결 매도대금 차단, 체결 대조·체크포인트, IBKR 모의전용 고정 (DECISIONS #18) | **머지 완료** (`main`) |
 | **#24** | `fix/codex-forward-checks` | Codex (검수·머지: Antigravity) | 최초 신호 동결, T+1 채점 완료일 기준 63일 검증, 원자적 발행, ML 병렬화, 모바일 UI (DECISIONS #19) | **머지 완료** (`main`) |
-| **#23** | `claude/youthful-franklin-1rwk53` | Claude Code | 단일·동일 후보 PBO 방어(`len<2 → 1.0`) | **리뷰 대기 (`OPEN`)** |
+| **#23** | `claude/youthful-franklin-1rwk53` | Claude Code (검수·머지: Antigravity) | 단일·동일 후보 PBO 방어(`len<2 → 1.0`) | **머지 완료** (`main`) |
 | **#22** | `claude/youthful-franklin-1rwk53` | Claude Code | 통합 비중 방식 비교 진단(#17) · 레버리지 노출 상한 기각(`Rejected` #7) | **머지 완료** (`main`) |
 | **#21** | `claude/youthful-franklin-1rwk53` | Claude Code | IBKR 가상 장부 `T+1` 시가 체결 통일 (DECISIONS #16) | **머지 완료** (`main`) |
 | **#20** | `chore/antigravity-ibkr-early-cron` | Antigravity | IBKR Actions 지연 대비 이른 예약 슬롯(`02:15`·`05:15 UTC`) 추가 | **머지 완료** (`main`) |
